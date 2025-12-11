@@ -1,0 +1,3 @@
+*.egg-info/
+*checkpoint.py
+*/__pycache__/

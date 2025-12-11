@@ -5,11 +5,20 @@ from reldipy.core import (
     spread_error_stats,
 )
 
-from . import plotting
 from . import utils
 from . import estimators
 from . import experimental
-from . import pbased
+
+# Optional modules with heavier dependencies; import lazily if available.
+try:
+    from . import plotting
+except ImportError:
+    plotting = None
+
+try:
+    from . import pbased
+except ImportError:
+    pbased = None
 
 __version__ = "0.1.0"
 
@@ -17,10 +26,13 @@ __all__ = [
     "create_sample_dataset",
     "variance_equally_distributed",
     "bin_by_quantiles",
-    "plotting",
     "utils",
     "spread_error_stats",
     "estimators",
     "experimental",
-    "pbased",
 ]
+
+if plotting is not None:
+    __all__.append("plotting")
+if pbased is not None:
+    __all__.append("pbased")

@@ -1,3 +1,4 @@
 *.egg-info/
 *checkpoint.py
 */__pycache__/
+.vscode/

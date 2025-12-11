@@ -43,9 +43,6 @@ def create_sample_dataset(
     if keep_members:
         all_individual_forecasts = []
 
-    if model_variance is None:
-        model_variance = true_variance
-
     if isinstance(mean, tuple):
         assert mean[0] == "normal", "Only 'normal' mean shifts are implemented."
         mean_shift_std = mean[1]
@@ -57,7 +54,25 @@ def create_sample_dataset(
     else:
         raise ValueError("mean must be a float or a tuple ('normal', std).")
 
-    true_variance = np.full(n, true_variance)
+    true_variance = np.asarray(true_variance)
+    if true_variance.ndim == 0:
+        true_variance = np.full(n, float(true_variance))
+    else:
+        assert (
+            true_variance.size == n
+        ), f"true_variance must have length {n} or be a scalar."
+
+    if model_variance is None:
+        model_variance = true_variance.copy()
+    else:
+        model_variance = np.asarray(model_variance)
+        if model_variance.ndim == 0:
+            model_variance = np.full(n, float(model_variance))
+        else:
+            assert (
+                model_variance.size == n
+            ), f"model_variance must have length {n} or be a scalar."
+
     for var_true, var_model, mean in zip(true_variance, model_variance, means):
         match distribution:
             case "normal":

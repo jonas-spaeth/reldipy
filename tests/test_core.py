@@ -21,8 +21,9 @@ def test_create_sample_dataset_basic_and_keep_members():
     )
     assert isinstance(ds, xr.Dataset)
     # expected variables
-    for var in ("spread", "squared_error", "obs", "true_variance", "model_variance"):
+    for var in ("ens_mean", "ens_variance", "obs", "true_variance", "true_mean"):
         assert var in ds
+    assert "model_variance" not in ds
     assert ds.dims["time"] == 4
     assert "forecast" not in ds
 
@@ -44,12 +45,16 @@ def test_create_sample_dataset_mean_shift_and_true_mean():
         n_timesteps=5,
         m_ensemble_members=2,
         true_variance=1.0,
-        mean=("normal", 0.5),
+        true_mean=("normal", 0.5),
+        model_mean=0.2,
+        model_variance=0.8,
         random_seed=2,
     )
     # mean shifts stored in `true_mean`
     assert "true_mean" in ds
     assert ds["true_mean"].sizes["time"] == 5
+    assert "model_mean" in ds
+    assert "model_variance" in ds
 
 
 def test_variance_equally_distributed_and_assert():

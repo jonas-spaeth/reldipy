@@ -1,10 +1,21 @@
 from reldipy.core import (
     bin_by_quantiles,
     create_sample_dataset,
+    SyntheticForecasts,
+    ToySpreadErrorModel,
+    generate_time_series,
+    sample_mean_series,
+    sample_variance_series,
     variance_equally_distributed,
     spread_error_stats,
 )
 
+from .evaluation import (
+    SyntheticEvaluation,
+    SpreadErrorEvaluation,
+    MeanMeanEvaluation,
+    ProbabilityFrequencyEvaluation,
+)
 from . import utils
 from . import estimators
 from . import experimental
@@ -26,10 +37,19 @@ __all__ = [
     "create_sample_dataset",
     "variance_equally_distributed",
     "bin_by_quantiles",
+    "SyntheticForecasts",
+    "ToySpreadErrorModel",
+    "generate_time_series",
+    "sample_mean_series",
+    "sample_variance_series",
     "utils",
     "spread_error_stats",
     "estimators",
     "experimental",
+    "SyntheticEvaluation",
+    "SpreadErrorEvaluation",
+    "MeanMeanEvaluation",
+    "ProbabilityFrequencyEvaluation",
 ]
 
 if plotting is not None:

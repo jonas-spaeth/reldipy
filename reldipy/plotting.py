@@ -61,14 +61,22 @@ def plot_spread_error_of_dataset(
     x_mean_plot = groups_mean.spread**exponent
     if correction_factor_to_spread is not None:
         y_mean_plot = (
-            groups_mean.squared_error.pipe(correction_factor_to_spread, m, inverse=True) ** exponent
+            groups_mean.squared_error.pipe(correction_factor_to_spread, m, inverse=True)
+            ** exponent
         )
     else:
         y_mean_plot = groups_mean.squared_error**exponent
 
     slope = get_slope(x_mean_plot, y_mean_plot, coord="spread_bins")
     print(f"Slope = {slope.values:.2f}")
-    ax.text(lim * 0.98, 0.02, f"slope = {slope.values:.2f}", ha="right", va="bottom", fontsize=9)
+    ax.text(
+        lim * 0.98,
+        0.02,
+        f"slope = {slope.values:.2f}",
+        ha="right",
+        va="bottom",
+        fontsize=9,
+    )
 
     x_points_plot = ds.spread**exponent
     y_points_plot = ds.squared_error**exponent
@@ -93,7 +101,8 @@ def plot_spread_error_of_dataset(
 
     ax.axvline(ds.spread.mean() ** exponent, lw=1, ls=":", c="k")
     ax.axhline(
-        ds.squared_error.pipe(correction_factor_to_spread, m, inverse=True).mean() ** exponent,
+        ds.squared_error.pipe(correction_factor_to_spread, m, inverse=True).mean()
+        ** exponent,
         lw=1,
         ls=":",
         c="k",
@@ -142,7 +151,9 @@ import numpy as np
 import matplotlib.pyplot as plt
 
 
-def hist_colormap(ax, data, bins=10, by="x", cmap="viridis", add_colorbar=True, N=None, **kwargs):
+def hist_colormap(
+    ax, data, bins=10, by="x", cmap="viridis", add_colorbar=True, N=None, **kwargs
+):
     """
     Wrapper around ax.hist that colors bars with a colormap.
 
@@ -216,3 +227,55 @@ def slope_cmap_and_levels():
 
 def get_cmap_reliability_ratio():
     return uplt.Colormap(["grey3"], "fire", ["pink4"], ratios=[1, 10, 1])
+
+
+def colored_text_legend(ax, *args, **kwargs):
+    """
+    Create a text-only legend where each label is colored according to
+    the corresponding artist's color. Handles are ignored.
+
+    Parameters
+    ----------
+    ax : matplotlib.axes.Axes
+        The axes to use.
+    *args :
+        Arguments passed to `ax.legend` (labels, etc.)
+    **kwargs :
+        Additional arguments passed to `ax.legend` (loc, fontsize, etc.)
+    """
+
+    # get original handles + labels from axes
+    handles, orig_labels = ax.get_legend_handles_labels()
+
+    # remove empty or duplicate labels
+    pairs = [(h, l) for h, l in zip(handles, orig_labels) if l]
+    if not pairs:
+        return None
+
+    handles, orig_labels = zip(*pairs)
+
+    # extract colors for each handle
+    colors = []
+    for h in handles:
+        if hasattr(h, "get_color"):  # Lines
+            colors.append(h.get_color())
+        elif hasattr(h, "get_facecolor"):  # Patches (bars, fills)
+            colors.append(h.get_facecolor())
+        elif hasattr(h, "get_edgecolor"):
+            colors.append(h.get_edgecolor())
+        else:
+            colors.append("black")  # Fallback
+
+    # Build dummy artists: text-only legend
+    # Use matplotlib's proxy artists
+    text_proxies = [
+        plt.Line2D([], [], linestyle="", marker="", color=c) for c in colors
+    ]
+
+    legend = ax.legend(text_proxies, *args, handlelength=0, handletextpad=0.2, **kwargs)
+
+    # Color the text appropriately
+    for txt, color in zip(legend.get_texts(), colors):
+        txt.set_color(color)
+
+    return legend

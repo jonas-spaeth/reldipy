@@ -19,6 +19,7 @@ from .core import (
     spread_error_stats,
 )
 
+
 try:
     from .plotting import add_1to1_line
 except ImportError:
@@ -173,6 +174,14 @@ def _plot_series(
         ax.scatter(x_raw, y_raw, **scatter_kws)
 
 
+def ci_from_bootstrap(data, alpha=0.05, iteration_dim="iteration"):
+    raw = data.isel({iteration_dim: 0})
+    lower = data.quantile(dim=iteration_dim, q=alpha / 2)
+    upper = data.quantile(dim=iteration_dim, q=1 - alpha / 2)
+    errors = np.abs(np.asarray([raw - lower, upper - raw]))
+    return raw, errors
+
+
 @dataclass
 class SyntheticEvaluation:
     """
@@ -188,28 +197,114 @@ class SyntheticEvaluation:
         | Sequence[xr.Dataset | xr.DataArray | SyntheticForecasts]
         | Mapping[object, xr.Dataset | xr.DataArray | SyntheticForecasts]
     )
+    variable_for_conditioning: str
+    variable_for_evaluation: str
     ens_dim: str = "member"
     bins: Optional[int | Iterable[float]] = None
-    by_variable: Optional[str] = None
-    slope_from_bins: bool = False
+    data_global_mean: Optional[xr.Dataset] = None
+    data_binned_mean: Optional[xr.Dataset] = None
+    data_binned_count: Optional[xr.Dataset] = None
 
-    def __post_init__(self):
-        if isinstance(self.data, Mapping) and not isinstance(self.data, xr.Dataset):
-            self._labels = [str(k) for k in self.data.keys()]
-            self._items = [_unwrap_dataset(v) for v in self.data.values()]
-        elif isinstance(self.data, (list, tuple)):
-            self._items = [_unwrap_dataset(d) for d in self.data]
-            self._labels = [f"dataset {i+1}" for i in range(len(self._items))]
+    def __init__(
+        self,
+        data: xr.Dataset | xr.DataArray | xr.DataTree,
+        *,
+        variable_for_conditioning: str,
+        variable_for_evaluation: str,
+        ens_dim: str = "member",
+        case_dim: str = "time",
+        bins: Optional[int | Iterable[float]] = None,
+    ):
+        self.data = data
+        self.variable_for_conditioning = variable_for_conditioning
+        self.variable_for_evaluation = variable_for_evaluation
+        self.ens_dim = ens_dim
+        self.case_dim = case_dim
+        self.bins = bins
+
+        self.data_global_mean = self.attach_overall_stats_to_data(self.data)
+        if bins is not None:
+            self.data_binned_mean = self.attach_binned_stats_to_data(self.data)
+
+    # def __post_init__(self):
+    #     if isinstance(self.data, Mapping) and not isinstance(self.data, xr.Dataset):
+    #         self._labels = [str(k) for k in self.data.keys()]
+    #         self._items = [_unwrap_dataset(v) for v in self.data.values()]
+    #     elif isinstance(self.data, (list, tuple)):
+    #         self._items = [_unwrap_dataset(d) for d in self.data]
+    #         self._labels = [f"dataset {i+1}" for i in range(len(self._items))]
+    #     else:
+    #         self._items = [_unwrap_dataset(self.data)]
+    #         self._labels = ["dataset 1"]
+
+    def attach_overall_stats_to_data(self, data):
+        if isinstance(data, xr.Dataset):
+            ds = data
+            ds_global_mean = ds.mean(dim=self.case_dim)
+            return ds_global_mean
         else:
-            self._items = [_unwrap_dataset(self.data)]
-            self._labels = ["dataset 1"]
+            raise NotImplementedError
 
-    def _get_forecast(self, obj) -> xr.DataArray:
-        if isinstance(obj, xr.DataArray):
-            return obj
-        if "forecast" not in obj:
-            raise ValueError("Dataset must include a 'forecast' variable.")
-        return obj["forecast"]
+    def attach_binned_stats_to_data(
+        self, data, aggregation="mean", aggregation_kws=None
+    ):
+        if isinstance(data, xr.Dataset):
+            ds = data
+            bins = self.bins
+
+            # Case 1: unique values as bins
+
+            if isinstance(bins, str) and (bins == "unique"):
+                ds_binned = ds.groupby(
+                    self.variable_for_conditioning,
+                )
+
+            # Case 2: number of bins specified, use quantile ranks
+            elif isinstance(bins, int):
+                data_for_conditioning_ranked = quantile_transform(
+                    ds[self.variable_for_conditioning],
+                    dim=self.case_dim,
+                    method="average",
+                )
+                edges = np.linspace(0.0, 1.0, bins + 1)
+                ds_binned = ds.groupby_bins(
+                    data_for_conditioning_ranked, bins=edges, include_lowest=True
+                )
+            # Case 3: fixed bin edges specified
+            elif isinstance(bins, Iterable):
+                ds_binned = ds.groupby_bins(
+                    self.variable_for_conditioning, bins=bins, include_lowest=True
+                )
+            # Other cases: error
+            else:
+                raise ValueError("bins must be int, an iterable of floats, or 'unique'")
+
+            if aggregation == "mean":
+                ds_binned_mean = ds_binned.mean(
+                    dim=self.case_dim, **(aggregation_kws or {})
+                )
+            else:
+                ds_binned_mean = ds_binned.__getattribute__(aggregation)(
+                    dim=self.case_dim, **(aggregation_kws or {})
+                )
+            self.data_binned_count = ds_binned.count(dim=self.case_dim)
+
+            return ds_binned_mean
+        else:
+            raise NotImplementedError
+
+    def get_bins(self):
+        if isinstance(self.bins, int):
+            # compute quantile edges
+            return np.linspace(0.0, 1.0, self.bins + 1)
+        elif isinstance(self.bins, str):
+            if self.bins == "unique":
+                return self.bins
+            raise ValueError("bins string must be 'unique'")
+        elif isinstance(self.bins, Iterable):
+            return np.asarray(list(self.bins), dtype=float)
+        else:
+            raise ValueError("bins must be int, an iterable of floats, or 'unique'")
 
     def _get_analysis(self, obj) -> xr.DataArray:
         if isinstance(obj, xr.DataArray):
@@ -221,230 +316,306 @@ class SyntheticEvaluation:
     def evaluate(self) -> xr.Dataset:
         raise NotImplementedError
 
-    def plot(self, *args, **kwargs):
-        raise NotImplementedError
-
-    def _resolve_x(self, ds: xr.Dataset, candidates: list[str]) -> xr.DataArray:
-        for name in candidates:
-            if name and name in ds:
-                return ds[name]
-        raise ValueError(f"None of the candidate x variables found: {candidates}")
-
-    def _plot_common(
+    def plot_binned_means(
         self,
-        datasets: list[xr.Dataset],
-        *,
-        x_candidates: list[str],
-        y_key: str,
-        xlabel: str,
-        ylabel: str,
-        title: str,
-        plot_multiple: str,
+        *args,
+        x=None,
+        y=None,
         ax=None,
-        add_slope_to_label: bool = False,
-        labels: Optional[Iterable[str]] = None,
-        plot_kws: Optional[dict] = None,
-        legend_kws: Optional[dict] = None,
-        scatter: bool = False,
-        scatter_kws: Optional[dict] = None,
-        fig_kws: Optional[dict] = None,
+        draw_1to1_line=True,
+        scatter=False,
+        errors=False,
+        error_kw=None,
+        **kwargs,
     ):
-        if plot_multiple not in {"hue", "column"}:
-            raise ValueError("plot_multiple must be 'hue' or 'column'")
-        label_list = list(labels) if labels is not None else None
-        plot_kws = plot_kws or {}
-        legend_kws = legend_kws or {}
-        scatter_kws = scatter_kws or dict(alpha=0.1, s=8, color="0.3")
-        default_fig_kws = (
-            {"refwidth": 2.2, "refheight": 2.2}
-            if uplt is not None
-            else {"figsize": (5, 4)}
-        )
-        fig_kws = {**default_fig_kws, **(fig_kws or {})}
+        if ax is None:
+            fig, ax = uplt.subplots()
+        else:
+            fig = ax.figure
 
-        axes_list = _axis_factory(plot_multiple, len(datasets), ax, fig_kws)
+        if (x is None) and (self.data_binned_mean is not None):
+            print("x was None, using binned data for x")
+            x = self.data_binned_mean[self.variable_for_conditioning]
+        if (y is None) and (self.data_binned_mean is not None):
+            y = self.data_binned_mean[self.variable_for_evaluation]
 
-        if plot_multiple == "hue":
-            target_ax = axes_list[0]
-            for idx, ds in enumerate(datasets):
-                x_raw = self._resolve_x(ds, x_candidates)
-                y_raw = ds[y_key]
-                x_binned_key, y_binned_key = _binned_keys(ds, x_candidates, y_key)
-                label = (
-                    label_list[idx] if label_list else ds.attrs.get("label", "dataset")
-                )
-                if add_slope_to_label and "slope" in ds:
-                    label = f"{label} (slope={float(ds['slope']):.2f})"
-                _plot_series(
-                    target_ax,
-                    ds,
-                    x_raw=x_raw,
-                    y_raw=y_raw,
-                    label=label,
-                    plot_kws=plot_kws,
-                    scatter=scatter,
-                    scatter_kws=scatter_kws,
-                    x_binned_key=x_binned_key,
-                    y_binned_key=y_binned_key,
-                )
-            if hasattr(target_ax, "format"):
-                target_ax.format(xlabel=xlabel, ylabel=ylabel, title=title)
-                self._format_axis(target_ax)
-            else:
-                target_ax.set_xlabel(xlabel)
-                target_ax.set_ylabel(ylabel)
-                target_ax.set_title(title)
-            target_ax.legend(**legend_kws)
-            return axes_list
+        default_kwargs = {
+            "marker": "o",
+            "linestyle": "-",
+            "alpha": 0.8,
+            "markersize": 5,
+        }
 
-        for idx, (ds, axis) in enumerate(zip(datasets, axes_list)):
-            x_raw = self._resolve_x(ds, x_candidates)
-            y_raw = ds[y_key]
-            x_binned_key, y_binned_key = _binned_keys(ds, x_candidates, y_key)
-            label = label_list[idx] if label_list else ds.attrs.get("label", "dataset")
-            if add_slope_to_label and "slope" in ds:
-                label = f"{label} (slope={float(ds['slope']):.2f})"
-            _plot_series(
-                axis,
-                ds,
-                x_raw=x_raw,
-                y_raw=y_raw,
-                label=label,
-                plot_kws=plot_kws,
-                scatter=scatter,
-                scatter_kws=scatter_kws,
-                x_binned_key=x_binned_key,
-                y_binned_key=y_binned_key,
+        if errors:
+            assert (
+                "iteration" in self.data_binned_mean.dims
+            ), "Bootstrap iteration dimension not found in x data."
+            x, xerr = ci_from_bootstrap(x)
+            y, yerr = ci_from_bootstrap(y)
+            ax.errorbar(
+                x,
+                y,
+                xerr=xerr,
+                yerr=yerr,
+                **self._plot_kwargs(default_kwargs, **kwargs),
+                capsize=0,
             )
-            if hasattr(axis, "format"):
-                axis.format(xlabel=xlabel, ylabel=ylabel, title=label)
-                self._format_axis(axis)
-            else:
-                axis.set_xlabel(xlabel)
-                axis.set_ylabel(ylabel)
-                axis.set_title(label)
-        return axes_list
+        else:
+            ax.plot(x, y, **self._plot_kwargs(default_kwargs, **kwargs))
+        if draw_1to1_line:
+            add_1to1_line(ax)
+        self._format_axis(ax)
 
-    @staticmethod
-    def _format_axis(ax):
-        ax.format(tickminor=False, grid=False)
+        if scatter:
+            raise NotImplementedError("Scatter plotting not implemented yet.")
+
+        return fig, ax
+
+    def _plot_kwargs(self, defaults, **kwargs):
+        return defaults | kwargs
+
+    def _format_axis(self, ax):
+        ax.format(
+            tickminor=False,
+            grid=False,
+            xlabel=self.variable_for_conditioning,
+            ylabel=self.variable_for_evaluation,
+            aspect="equal",
+        )
 
         # add x margin
         full_x_width = ax.get_xlim()[1] - ax.get_xlim()[0]
-        xmargin = 0.05  # fraciton of full width
+        xmargin = 0.02  # fraciton of full width
         ax.set_xlim(
             ax.get_xlim()[0] - full_x_width * xmargin,
             ax.get_xlim()[1] + full_x_width * xmargin,
         )
 
+    def plot_global_means(
+        self,
+        *args,
+        x=None,
+        y=None,
+        ax=None,
+        draw_1to1_line=True,
+        scatter=False,
+        **kwargs,
+    ):
+        if ax is None:
+            fig, ax = uplt.subplots()
+        else:
+            fig = ax.figure
+        if (x is None) and (self.data_global_mean is not None):
+            x = self.data_global_mean[self.variable_for_conditioning]
+        if (y is None) and (self.data_global_mean is not None):
+            y = self.data_global_mean[self.variable_for_evaluation]
+
+        default_kwargs = {
+            "linestyle": "--",
+            "color": "k",
+            "alpha": 0.8,
+            "zorder": 0,
+            "lw": 0.8,
+        }
+        ax.axvline(x, **self._plot_kwargs(default_kwargs, **kwargs))
+        ax.axhline(y, **self._plot_kwargs(default_kwargs, **kwargs))
+        if draw_1to1_line:
+            add_1to1_line(ax)
+        self._format_axis(ax)
+        return fig, ax
+
+    def plot_scatter_all(self, ax=None, **kwargs):
+        if ax is None:
+            fig, ax = uplt.subplots()
+        else:
+            fig = ax.figure
+
+        if self.data is None:
+            raise ValueError("No data available for scatter plot.")
+
+        x = self.data[self.variable_for_conditioning]
+        y = self.data[self.variable_for_evaluation]
+
+        default_kwargs = {"alpha": 0.5, "marker": "o", "s": 10}
+        ax.scatter(
+            x,
+            y,
+            **self._plot_kwargs(default_kwargs, **kwargs),
+        )
+        # add_1to1_line(ax)
+        self._format_axis(ax)
+        return fig, ax
+
+    def get_empirical_slope(self) -> xr.DataArray:
+        if self.data is None:
+            raise ValueError("No data available for slope computation.")
+        x = self.data[self.variable_for_conditioning].squeeze()
+        y = self.data[self.variable_for_evaluation].squeeze()
+        slope = _slope(x, y, dim=self.case_dim)
+        return slope
+
+    def get_analytical_slope(self) -> Optional[float]:
+        if self.data is None:
+            raise ValueError("No data available for slope computation.")
+        population_variable_for_conditioning = self.variable_for_conditioning.replace(
+            "ens_", "true_"
+        )
+        assert (
+            population_variable_for_conditioning in self.data.data_vars
+        ), f"Population variable '{population_variable_for_conditioning}' not found in global mean data."
+
+        fc_data = self.data[self.variable_for_conditioning].squeeze()
+        population_data = self.data[population_variable_for_conditioning].squeeze()
+        eps_data = fc_data - population_data
+
+        rel_ratio = reliability_ratio(
+            variance_signal=population_data.var(dim=self.case_dim, ddof=1),
+            variance_noise=eps_data.var(dim=self.case_dim, ddof=1),
+        )
+        return rel_ratio
+
+    def _var_eps(self):
+        raise NotImplementedError("_subclass must implement _var_eps method.")
+
+    def get_estimated_slope(self):
+        var_eps_mean = self._var_eps().mean()
+        var_total = self.data[self.variable_for_conditioning].var(
+            dim=self.case_dim, ddof=1
+        )
+        var_signal = var_total - var_eps_mean
+        reliability_ratio_value = reliability_ratio(var_signal, var_eps_mean)
+        return reliability_ratio_value
+
 
 class SpreadErrorEvaluation(SyntheticEvaluation):
     """Wrapper around spread_error_stats with binning and plotting support."""
 
+    data: (
+        xr.Dataset
+        | xr.DataArray
+        | SyntheticForecasts
+        | Sequence[xr.Dataset | xr.DataArray | SyntheticForecasts]
+        | Mapping[object, xr.Dataset | xr.DataArray | SyntheticForecasts]
+    )
+    variable_for_conditioning: str
+    variable_for_evaluation: str
+    ens_dim: str = "member"
+    bins: Optional[int | Iterable[float]] = None
+    data_global_mean: Optional[xr.Dataset] = None
+    data_binned_mean: Optional[xr.Dataset] = None
+
     def __init__(
         self,
-        data: (
-            xr.Dataset
-            | xr.DataArray
-            | SyntheticForecasts
-            | Sequence[xr.Dataset | xr.DataArray | SyntheticForecasts]
-        ),
+        data: xr.Dataset | xr.DataArray | xr.DataTree,
         *,
+        variable_for_conditioning: str,
+        variable_for_evaluation: str,
         ens_dim: str = "member",
-        spread_unbiased: bool = True,
-        error_unbiased: bool = True,
+        case_dim: str = "time",
         bins: Optional[int | Iterable[float]] = None,
-        by_variable: Optional[str] = None,
-        slope_from_bins: bool = False,
-    ) -> None:
-        super().__init__(
-            data=data,
-            ens_dim=ens_dim,
-            bins=bins,
-            by_variable=by_variable,
-            slope_from_bins=slope_from_bins,
-        )
-        self._spread_unbiased = spread_unbiased
-        self._error_unbiased = error_unbiased
-
-    def evaluate(self) -> xr.Dataset | list[xr.Dataset]:
-        results = []
-        for obj, label in zip(self._items, self._labels):
-            forecast = self._get_forecast(obj)
-            analysis = self._get_analysis(obj)
-            stats = spread_error_stats(
-                forecast,
-                analysis,
-                ens_dim=self.ens_dim,
-                spread_unbiased=self._spread_unbiased,
-                error_unbiased=self._error_unbiased,
-            )
-            stats["ens_mean"] = forecast.mean(self.ens_dim)
-            stats = _attach_population_diagnostics(
-                stats,
-                obj,
-                ens_mean=stats["ens_mean"],
-                ens_variance=stats["ens_variance"],
-            )
-
-            x = (
-                stats[self.by_variable]
-                if self.by_variable and self.by_variable in stats
-                else stats["ens_variance"]
-            )
-            y = stats["squared_error"]
-
-            if self.bins is not None:
-                binned, bin_dim = _bin_xy(
-                    stats, bins=self.bins, dim="time", bin_source=x
-                )
-                for name, var in binned.data_vars.items():
-                    stats[f"binned_{name}"] = var
-                slope_x, slope_y, slope_dim = (
-                    (binned["ens_variance"], binned["squared_error"], bin_dim)
-                    if self.slope_from_bins
-                    else (x, y, "time")
-                )
-            else:
-                slope_x, slope_y, slope_dim = x, y, "time"
-
-            stats["slope"] = _slope(slope_x, slope_y, slope_dim)
-            stats.attrs["label"] = label
-            results.append(stats)
-        return results[0] if len(results) == 1 else results
-
-    def plot(
-        self,
-        plot_multiple: str = "hue",
-        ax=None,
-        add_slope_to_label: bool = False,
-        labels: Optional[Iterable[str]] = None,
-        plot_kws: Optional[dict] = None,
-        legend_kws: Optional[dict] = None,
-        scatter: bool = False,
-        scatter_kws: Optional[dict] = None,
-        fig_kws: Optional[dict] = None,
     ):
-        res = self.evaluate()
-        datasets = res if isinstance(res, list) else [res]
-        xlabel = self.by_variable or "Ens. variance\n(unbiased w.r.t. ens. size)"
-        return self._plot_common(
-            datasets,
-            x_candidates=[self.by_variable, "ens_variance"],
-            y_key="squared_error",
-            xlabel=xlabel,
-            ylabel="Squared error\n(unbiased w.r.t. ens. size)",
-            title="Spread vs. Error",
-            plot_multiple=plot_multiple,
-            ax=ax,
-            add_slope_to_label=add_slope_to_label,
-            labels=labels,
-            plot_kws=plot_kws,
-            legend_kws=legend_kws,
-            scatter=scatter,
-            scatter_kws=scatter_kws,
-            fig_kws=fig_kws,
+        self.data = self.attach_spread_error_stats_to_data(data)
+        super().__init__(
+            data,
+            variable_for_conditioning=variable_for_conditioning,
+            variable_for_evaluation=variable_for_evaluation,
+            ens_dim=ens_dim,
+            case_dim=case_dim,
+            bins=bins,
         )
+
+        # self._spread_unbiased = spread_unbiased
+        # self._error_unbiased = error_unbiased
+
+    def attach_spread_error_stats_to_data(self, data):
+        if isinstance(data, xr.Dataset):
+            ens_mean = data["ens_mean"]
+            ens_var = data["ens_variance"]
+            obs = data["obs"]
+            ens_size = data[self.ens_dim].size
+            raw_squared_error = (ens_mean - obs) ** 2
+            unbiased_squared_error = ens_size / (ens_size + 1) * raw_squared_error
+
+            data["raw_squared_error"] = raw_squared_error
+            data["unbiased_squared_error"] = unbiased_squared_error
+            return data
+        else:
+            raise NotImplementedError
+
+    def _var_eps(self) -> float:
+        """
+        Distribution-free estimate of the finite-ensemble noise of the sample variance S^2.
+
+        Implements:
+            Var(S^2) = mu4/n - sigma^4 * (n-3)/(n*(n-1))
+
+        where:
+        - n is ensemble size
+        - mu4 is the 4th central moment of the member distribution
+        - sigma^2 is the member variance
+
+        We estimate mu4 unbiasedly using k-statistics:
+            mu4_hat = k4 + 3*k2^2
+        with k2 = unbiased variance (ddof=1), k4 = unbiased 4th cumulant.
+
+        Returns the case-mean of Var(S^2 | case).
+        Requires n >= 4.
+        """
+
+        x: xr.DataArray = self.data[
+            "forecast"
+        ]  # raw members, dims include member_dim and case_dim
+        md = self.ens_dim
+        cd = self.case_dim
+
+        n = x.sizes[md]
+        if n < 4:
+            raise ValueError(
+                "Need at least 4 ensemble members for k-statistics (mu4) estimation."
+            )
+
+        # Center members per case
+        mu = x.mean(md)
+        C = x - mu
+
+        # Central moments with denominator n
+        m2 = (C**2).mean(md)
+        m4 = (C**4).mean(md)
+
+        # k2: unbiased variance (equals sample variance with ddof=1)
+        k2 = (n * m2) / (n - 1)
+
+        # k4: unbiased 4th cumulant
+        denom = (n - 1) * (n - 2) * (n - 3)
+        k4 = (n**2 * ((n + 1) * m4 - 3.0 * (n - 1) * (m2**2))) / denom
+
+        # unbiased 4th central moment
+        mu4_hat = k4 + 3.0 * (k2**2)
+
+        # Your formula
+        var_s2 = (mu4_hat / n) - ((n - 3) / (n * (n - 1))) * (k2**2)
+
+        # Average over cases only
+        # return float(var_s2.mean(dim=cd).values)
+
+        # scale (DON'T UNDERSTAND WHY)
+        var_s2 = ((n - 1) / n) ** 2 * var_s2
+        return var_s2
+
+    # def _var_eps(self) -> float:
+    #     """
+    #     Via bootstrapping.
+    #     """
+
+    #     x: xr.DataArray = self.data[
+    #         "forecast"
+    #     ]  # raw members, dims include member_dim and case_dim
+    #     from xskillscore import resample_iterations
+
+    #     x_resampled = resample_iterations(x, iterations=1000, dim=self.ens_dim)
+    #     x_var = x_resampled.var(dim=self.ens_dim, ddof=1)
+    #     var_of_var = x_var.var(dim="iteration", ddof=1)
+    #     return float(var_of_var.mean(dim=self.case_dim).values)
 
 
 class MeanMeanEvaluation(SyntheticEvaluation):
@@ -452,110 +623,11 @@ class MeanMeanEvaluation(SyntheticEvaluation):
     Compare ensemble mean to observed mean with optional binning and slope.
     """
 
-    def __init__(
-        self,
-        data: (
-            xr.Dataset
-            | xr.DataArray
-            | SyntheticForecasts
-            | Sequence[xr.Dataset | xr.DataArray | SyntheticForecasts]
-        ),
-        *,
-        ens_dim: str = "member",
-        bins: Optional[int | Iterable[float]] = None,
-        by_variable: Optional[str] = None,
-        slope_from_bins: bool = False,
-    ) -> None:
-        super().__init__(
-            data=data,
-            ens_dim=ens_dim,
-            bins=bins,
-            by_variable=by_variable,
-            slope_from_bins=slope_from_bins,
-        )
-
-    def evaluate(self) -> xr.Dataset | list[xr.Dataset]:
-        results = []
-        for obj, label in zip(self._items, self._labels):
-            fc = self._get_forecast(obj)
-            obs = self._get_analysis(obj)
-            fc_mean = fc.mean(self.ens_dim)
-
-            bias = fc_mean - obs
-            mae = np.abs(bias)
-            ds = xr.Dataset(
-                dict(
-                    forecast_mean=fc_mean,
-                    obs=obs,
-                    bias=bias,
-                    mae=mae,
-                )
-            )
-
-            ens_var_source = (
-                fc.var(self.ens_dim, ddof=1) if isinstance(fc, xr.DataArray) else None
-            )
-            ds = _attach_population_diagnostics(
-                ds,
-                obj,
-                ens_mean=fc_mean,
-                ens_variance=ens_var_source,
-            )
-
-            x = (
-                ds[self.by_variable]
-                if self.by_variable and self.by_variable in ds
-                else fc_mean
-            )
-            y = obs
-            if self.bins is not None:
-                binned, bin_dim = _bin_xy(ds, bins=self.bins, dim="time", bin_source=x)
-                for name, var in binned.data_vars.items():
-                    ds[f"binned_{name}"] = var
-                slope_x, slope_y, slope_dim = (
-                    (binned["forecast_mean"], binned["obs"], bin_dim)
-                    if self.slope_from_bins
-                    else (x, y, "time")
-                )
-            else:
-                slope_x, slope_y, slope_dim = x, y, "time"
-            ds["slope"] = _slope(slope_x, slope_y, slope_dim)
-            ds.attrs["label"] = label
-            results.append(ds)
-        return results[0] if len(results) == 1 else results
-
-    def plot(
-        self,
-        plot_multiple: str = "hue",
-        ax=None,
-        add_slope_to_label: bool = False,
-        labels: Optional[Iterable[str]] = None,
-        plot_kws: Optional[dict] = None,
-        legend_kws: Optional[dict] = None,
-        scatter: bool = False,
-        scatter_kws: Optional[dict] = None,
-        fig_kws: Optional[dict] = None,
-    ):
-        res = self.evaluate()
-        datasets = res if isinstance(res, list) else [res]
-        xlabel = self.by_variable or "Ens. mean"
-        return self._plot_common(
-            datasets,
-            x_candidates=[self.by_variable, "forecast_mean"],
-            y_key="obs",
-            xlabel=xlabel,
-            ylabel="Mean of observations",
-            title="Predicted vs. Observed Mean",
-            plot_multiple=plot_multiple,
-            ax=ax,
-            add_slope_to_label=add_slope_to_label,
-            labels=labels,
-            plot_kws=plot_kws,
-            legend_kws=legend_kws,
-            scatter=scatter,
-            scatter_kws=scatter_kws,
-            fig_kws=fig_kws,
-        )
+    def _var_eps(self):
+        sig2 = self.data["ens_variance"]  # σ_j^2 estimate per case (or truth in synth)
+        m = self.data.member.size  # ens. size
+        # return float((sig2 / m).mean())
+        return sig2 / m
 
 
 class ProbabilityFrequencyEvaluation(SyntheticEvaluation):
@@ -563,165 +635,69 @@ class ProbabilityFrequencyEvaluation(SyntheticEvaluation):
     Evaluate event probability against observed frequency for a threshold.
     """
 
-    def __init__(
-        self,
-        data: (
-            xr.Dataset
-            | xr.DataArray
-            | SyntheticForecasts
-            | Sequence[xr.Dataset | xr.DataArray | SyntheticForecasts]
-        ),
-        *,
-        threshold: Optional[float] = None,
-        interval: Optional[object] = None,
-        ens_dim: str = "member",
-        bins: Optional[int | Iterable[float]] = None,
-        by_variable: Optional[str] = "ens_p_interval",
-        slope_from_bins: bool = False,
-    ) -> None:
-        super().__init__(
-            data=data,
-            ens_dim=ens_dim,
-            bins=bins,
-            by_variable=by_variable,
-            slope_from_bins=slope_from_bins,
-        )
-        self._threshold = threshold
-        self._interval = interval
+    def _plot_each_interval_separately(self, ds, plotting_function, **kwargs):
+        if self.data_binned_mean is None:
+            raise ValueError("Binned data not available for plotting.")
 
-    def evaluate(self) -> xr.Dataset | list[xr.Dataset]:
-        results = []
-        for obj, label in zip(self._items, self._labels):
-            sel_interval = self._interval
-            prob_source = None
-            if (
-                self.by_variable
-                and isinstance(obj, xr.Dataset)
-                and self.by_variable in obj
-            ):
-                prob_source = obj[self.by_variable]
-            elif "ens_p_interval" in obj:
-                prob_source = obj["ens_p_interval"]
-            elif "ens_p_exceedance" in obj and "threshold" in obj.coords:
-                prob_source = obj["ens_p_exceedance"].sel(
-                    threshold=self._threshold, drop=True
-                )
+        intervals = ds["interval"]
 
-            if prob_source is not None and "interval" in prob_source.dims:
-                if sel_interval is None:
-                    sel_interval = prob_source["interval"].values[0]
-                prob = prob_source.sel(interval=sel_interval, drop=True)
-            elif prob_source is not None:
-                prob = prob_source
+        if intervals is not None:
+            ds = ds.sel(interval=intervals)
+
+        if "ax" in kwargs:
+            ax = kwargs.pop("ax")
+            if ax is None:
+                fig = ax.figure
             else:
-                if self._threshold is None:
-                    raise ValueError(
-                        "Provide `interval` or `threshold` to compute forecast probability."
-                    )
-                fc = self._get_forecast(obj)
-                prob = (fc >= self._threshold).astype(float).mean(self.ens_dim)
+                fig = None
+        else:
+            fig, ax = None, None
 
-            if "obs_interval_indicator" in obj:
-                obs_event = obj["obs_interval_indicator"]
-                if "interval" in obs_event.dims:
-                    if sel_interval is None:
-                        sel_interval = obs_event["interval"].values[0]
-                    obs_event = obs_event.sel(interval=sel_interval, drop=True)
-            elif "obs_exceedance" in obj and "threshold" in obj.coords:
-                obs_event = obj["obs_exceedance"].sel(
-                    threshold=self._threshold, drop=True
-                )
-            else:
-                obs = self._get_analysis(obj)
-                if self._threshold is None:
-                    raise ValueError(
-                        "Cannot compute observed event without `threshold` or interval indicator."
-                    )
-                obs_event = (obs >= self._threshold).astype(float)
-
-            ds = xr.Dataset(
-                dict(
-                    forecast_probability=prob,
-                    observed_frequency=obs_event,
-                    reliability_gap=prob.mean() - obs_event.mean(),
-                )
+        if ds["interval"].size == 1:
+            ds = ds.squeeze("interval")
+            # plot curve for only a single interval
+            return plotting_function(
+                x=ds[self.variable_for_conditioning],
+                y=ds[self.variable_for_evaluation],
+                ax=ax,
+                **kwargs,
             )
-            if self.by_variable:
-                if self.by_variable in obj and "interval" in obj[self.by_variable].dims:
-                    ds[self.by_variable] = obj[self.by_variable].sel(
-                        interval=sel_interval, drop=True
-                    )
-                else:
-                    ds[self.by_variable] = prob
-
-            if "true_p_interval" in obj:
-                true_prob = obj["true_p_interval"]
-                if "interval" in true_prob.dims:
-                    if sel_interval is None:
-                        sel_interval = true_prob["interval"].values[0]
-                    ds["true_probability"] = true_prob.sel(
-                        interval=sel_interval, drop=True
-                    )
-
-            x = (
-                ds[self.by_variable]
-                if self.by_variable and self.by_variable in ds
-                else prob
-            )
-            y = obs_event
-            ds = _attach_population_diagnostics(ds, obj)
-
-            if self.bins is not None:
-                binned, bin_dim = _bin_xy(ds, bins=self.bins, dim="time", bin_source=x)
-                for name, var in binned.data_vars.items():
-                    ds[f"binned_{name}"] = var
-                slope_x, slope_y, slope_dim = (
-                    (
-                        binned["forecast_probability"],
-                        binned["observed_frequency"],
-                        bin_dim,
-                    )
-                    if self.slope_from_bins
-                    else (x, y, "time")
+        else:
+            # plot multiple curves for multiple intervals
+            for i, interval in enumerate(ds["interval"]):
+                fig, ax = plotting_function(
+                    x=ds[self.variable_for_conditioning].sel(interval=interval),
+                    y=ds[self.variable_for_evaluation].sel(interval=interval),
+                    ax=ax,
+                    label=f"Interval {interval.values}",
+                    color=f"C{i}",
+                    **kwargs,
                 )
-            else:
-                slope_x, slope_y, slope_dim = x, y, "time"
-            ds["slope"] = _slope(slope_x, slope_y, slope_dim)
-            ds.attrs["label"] = label
-            if sel_interval is not None:
-                ds.attrs["interval"] = str(sel_interval)
-            results.append(ds)
-        return results[0] if len(results) == 1 else results
+            return fig, ax
 
-    def plot(
+    def plot_binned_means(
         self,
-        plot_multiple: str = "hue",
-        ax=None,
-        add_slope_to_label: bool = False,
-        labels: Optional[Iterable[str]] = None,
-        plot_kws: Optional[dict] = None,
-        legend_kws: Optional[dict] = None,
-        scatter: bool = False,
-        scatter_kws: Optional[dict] = None,
-        fig_kws: Optional[dict] = None,
+        **kwargs,
     ):
-        res = self.evaluate()
-        datasets = res if isinstance(res, list) else [res]
-        xlabel = self.by_variable or "Forecast probability"
-        return self._plot_common(
-            datasets,
-            x_candidates=[self.by_variable, "forecast_probability"],
-            y_key="observed_frequency",
-            xlabel=xlabel,
-            ylabel="Observed frequency",
-            title="Forecast vs. Observed Probability",
-            plot_multiple=plot_multiple,
-            ax=ax,
-            add_slope_to_label=add_slope_to_label,
-            labels=labels,
-            plot_kws=plot_kws,
-            legend_kws=legend_kws,
-            scatter=scatter,
-            scatter_kws=scatter_kws,
-            fig_kws=fig_kws,
+        return self._plot_each_interval_separately(
+            self.data_binned_mean, super().plot_binned_means, **kwargs
         )
+
+    def plot_global_means(
+        self,
+        **kwargs,
+    ):
+        return self._plot_each_interval_separately(
+            self.data_global_mean, super().plot_global_means, **kwargs
+        )
+
+    def _var_eps(self):
+        """
+        Finite-ensemble noise variance of the per-case event probability estimate p_j.
+
+        Binomial sampling: Var(p̂ | p) = p(1-p)/M, averaged over cases.
+        """
+        p = self.data[self.variable_for_conditioning].values  # e.g. "ens_p_interval"
+        m = self.data.sizes["member"]
+        # return float((p * (1.0 - p) / (m - 1)).mean())
+        return p * (1.0 - p) / (m - 1)

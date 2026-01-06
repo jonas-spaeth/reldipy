@@ -182,6 +182,23 @@ def ci_from_bootstrap(data, alpha=0.05, iteration_dim="iteration"):
     return raw, errors
 
 
+def squared_error(
+    ens_mean: xr.DataArray,
+    obs: xr.DataArray,
+    n_member: int,
+    unbiased: bool = True,
+) -> xr.DataArray:
+    """
+    Compute squared-error terms from ensemble mean and observations.
+    """
+    raw_se = (ens_mean - obs) ** 2
+    if unbiased:
+        unbias_se = (n_member / (n_member + 1.0)) * raw_se
+        return unbias_se
+    else:
+        return raw_se
+
+
 @dataclass
 class SyntheticEvaluation:
     """
@@ -190,13 +207,7 @@ class SyntheticEvaluation:
     Supports single or multiple datasets.
     """
 
-    data: (
-        xr.Dataset
-        | xr.DataArray
-        | SyntheticForecasts
-        | Sequence[xr.Dataset | xr.DataArray | SyntheticForecasts]
-        | Mapping[object, xr.Dataset | xr.DataArray | SyntheticForecasts]
-    )
+    data: xr.Dataset
     variable_for_conditioning: str
     variable_for_evaluation: str
     ens_dim: str = "member"
@@ -478,7 +489,7 @@ class SyntheticEvaluation:
         raise NotImplementedError("_subclass must implement _var_eps method.")
 
     def get_estimated_slope(self):
-        var_eps_mean = self._var_eps().mean()
+        var_eps_mean = self._var_eps().mean(dim=self.case_dim)
         var_total = self.data[self.variable_for_conditioning].var(
             dim=self.case_dim, ddof=1
         )
@@ -528,21 +539,19 @@ class SpreadErrorEvaluation(SyntheticEvaluation):
         # self._error_unbiased = error_unbiased
 
     def attach_spread_error_stats_to_data(self, data):
-        if isinstance(data, xr.Dataset):
-            ens_mean = data["ens_mean"]
-            ens_var = data["ens_variance"]
-            obs = data["obs"]
-            ens_size = data[self.ens_dim].size
-            raw_squared_error = (ens_mean - obs) ** 2
-            unbiased_squared_error = ens_size / (ens_size + 1) * raw_squared_error
+        ens_mean = data["ens_mean"]
+        obs = data["obs"]
+        ens_size = data[self.ens_dim].size
 
-            data["raw_squared_error"] = raw_squared_error
-            data["unbiased_squared_error"] = unbiased_squared_error
-            return data
-        else:
-            raise NotImplementedError
+        data["raw_squared_error"] = squared_error(
+            ens_mean=ens_mean, obs=obs, n_member=ens_size, unbiased=False
+        )
+        data["unbiased_squared_error"] = squared_error(
+            ens_mean=ens_mean, obs=obs, n_member=ens_size, unbiased=True
+        )
+        return data
 
-    def _var_eps(self) -> float:
+    def _var_eps(self) -> xr.DataArray:
         """
         Distribution-free estimate of the finite-ensemble noise of the sample variance S^2.
 
@@ -562,60 +571,9 @@ class SpreadErrorEvaluation(SyntheticEvaluation):
         Requires n >= 4.
         """
 
-        x: xr.DataArray = self.data[
-            "forecast"
-        ]  # raw members, dims include member_dim and case_dim
-        md = self.ens_dim
-        cd = self.case_dim
-
-        n = x.sizes[md]
-        if n < 4:
-            raise ValueError(
-                "Need at least 4 ensemble members for k-statistics (mu4) estimation."
-            )
-
-        # Center members per case
-        mu = x.mean(md)
-        C = x - mu
-
-        # Central moments with denominator n
-        m2 = (C**2).mean(md)
-        m4 = (C**4).mean(md)
-
-        # k2: unbiased variance (equals sample variance with ddof=1)
-        k2 = (n * m2) / (n - 1)
-
-        # k4: unbiased 4th cumulant
-        denom = (n - 1) * (n - 2) * (n - 3)
-        k4 = (n**2 * ((n + 1) * m4 - 3.0 * (n - 1) * (m2**2))) / denom
-
-        # unbiased 4th central moment
-        mu4_hat = k4 + 3.0 * (k2**2)
-
-        # Your formula
-        var_s2 = (mu4_hat / n) - ((n - 3) / (n * (n - 1))) * (k2**2)
-
-        # Average over cases only
-        # return float(var_s2.mean(dim=cd).values)
-
-        # scale (DON'T UNDERSTAND WHY)
-        var_s2 = ((n - 1) / n) ** 2 * var_s2
-        return var_s2
-
-    # def _var_eps(self) -> float:
-    #     """
-    #     Via bootstrapping.
-    #     """
-
-    #     x: xr.DataArray = self.data[
-    #         "forecast"
-    #     ]  # raw members, dims include member_dim and case_dim
-    #     from xskillscore import resample_iterations
-
-    #     x_resampled = resample_iterations(x, iterations=1000, dim=self.ens_dim)
-    #     x_var = x_resampled.var(dim=self.ens_dim, ddof=1)
-    #     var_of_var = x_var.var(dim="iteration", ddof=1)
-    #     return float(var_of_var.mean(dim=self.case_dim).values)
+        return sampling_variance_of_variance(
+            self.data["forecast"], ens_dim=self.ens_dim
+        )
 
 
 class MeanMeanEvaluation(SyntheticEvaluation):
@@ -623,11 +581,8 @@ class MeanMeanEvaluation(SyntheticEvaluation):
     Compare ensemble mean to observed mean with optional binning and slope.
     """
 
-    def _var_eps(self):
-        sig2 = self.data["ens_variance"]  # σ_j^2 estimate per case (or truth in synth)
-        m = self.data.member.size  # ens. size
-        # return float((sig2 / m).mean())
-        return sig2 / m
+    def _var_eps(self) -> xr.DataArray:
+        return sampling_variance_of_mean(self.data["forecast"], ens_dim=self.ens_dim)
 
 
 class ProbabilityFrequencyEvaluation(SyntheticEvaluation):
@@ -691,13 +646,97 @@ class ProbabilityFrequencyEvaluation(SyntheticEvaluation):
             self.data_global_mean, super().plot_global_means, **kwargs
         )
 
-    def _var_eps(self):
+    def _var_eps(self) -> xr.DataArray:
         """
         Finite-ensemble noise variance of the per-case event probability estimate p_j.
 
         Binomial sampling: Var(p̂ | p) = p(1-p)/M, averaged over cases.
         """
-        p = self.data[self.variable_for_conditioning].values  # e.g. "ens_p_interval"
-        m = self.data.sizes["member"]
-        # return float((p * (1.0 - p) / (m - 1)).mean())
-        return p * (1.0 - p) / (m - 1)
+
+        return sampling_variance_of_probability(
+            self.data["ens_p_interval"], ens_size=self.data.sizes[self.ens_dim]
+        )
+
+
+def sampling_variance_of_variance(
+    ensemble_data: xr.DataArray, ens_dim: str
+) -> xr.DataArray:
+    """
+    Compute the sampling variance of the ensemble variance S^2 per case.
+
+    Implements:
+        Var(S^2) = mu4/n - sigma^4 * (n-3)/(n*(n-1))
+    where:
+    - n is ensemble size
+    - mu4 is the 4th central moment of the member distribution
+    - sigma^2 is the member variance
+    Requires n >= 4.
+    """
+
+    x: xr.DataArray = ensemble_data
+    md = ens_dim
+
+    n = x.sizes[md]
+    if n < 4:
+        raise ValueError(
+            "Need at least 4 ensemble members for k-statistics (mu4) estimation."
+        )
+
+    # Center members per case
+    mu = x.mean(md)
+    C = x - mu
+
+    # Central moments with denominator n
+    m2 = (C**2).mean(md)
+    m4 = (C**4).mean(md)
+
+    # k2: unbiased variance (equals sample variance with ddof=1)
+    k2 = (n * m2) / (n - 1)
+
+    # k4: unbiased 4th cumulant
+    denom = (n - 1) * (n - 2) * (n - 3)
+    k4 = (n**2 * ((n + 1) * m4 - 3.0 * (n - 1) * (m2**2))) / denom
+
+    # unbiased 4th central moment
+    mu4_hat = k4 + 3.0 * (k2**2)
+
+    # Your formula
+    var_s2 = (mu4_hat / n) - ((n - 3) / (n * (n - 1))) * (k2**2)
+
+    # scale (DON'T UNDERSTAND WHY)
+    var_s2 = ((n - 1) / n) ** 2 * var_s2
+    return var_s2
+
+
+def sampling_variance_of_mean(
+    ensemble_data: xr.DataArray, ens_dim: str
+) -> xr.DataArray:
+    """
+    Compute the sampling variance of the ensemble mean per case.
+
+    Var(ens_mean) = sigma^2 / n
+    where:
+    - n is ensemble size
+    - sigma^2 is the member variance
+    """
+
+    x: xr.DataArray = ensemble_data
+    ens_size = x.sizes[ens_dim]
+    sigma2 = x.var(ens_dim, ddof=1)
+
+    var_mean = sigma2 / ens_size
+    return var_mean
+
+
+def sampling_variance_of_probability(p: xr.DataArray, ens_size: int) -> xr.DataArray:
+    """
+    Compute the sampling variance of the ensemble probability per case.
+
+    Var(ens_p) = p(1-p) / n
+    where:
+    - n is ensemble size
+    - p is the event probability
+    """
+
+    var_p = p * (1.0 - p) / (ens_size - 1)
+    return var_p

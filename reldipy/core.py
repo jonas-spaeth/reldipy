@@ -2,7 +2,7 @@ from typing import Iterable, Optional, Tuple, Callable
 import numpy as np
 import pandas as pd
 import xarray as xr
-from scipy.stats import rankdata, norm
+from scipy.stats import rankdata, norm, skewnorm
 
 # Default styles for time-varying variance/mean generators
 _DEFAULT_VARIANCE_STYLES = {
@@ -39,7 +39,13 @@ def sample_variance_series(
     rng = rng or np.random.default_rng(random_seed)
     if distribution == "chisquare":
         if df is None:
-            df_map = {"large": 3, "medium": 6, "small": 12, "x-small": 18, "xx-small": 35}
+            df_map = {
+                "large": 3,
+                "medium": 6,
+                "small": 12,
+                "x-small": 18,
+                "xx-small": 35,
+            }
             if style not in df_map:
                 raise ValueError(f"Unknown style '{style}' for variance.")
             df = df_map[style]
@@ -72,7 +78,13 @@ def sample_mean_series(
     """
     rng = rng or np.random.default_rng(random_seed)
     if distribution == "normal":
-        scale_map = {"large": 1.0, "medium": 0.5, "small": 0.25, "x-small": 0.18, "xx-small": 0.05}
+        scale_map = {
+            "large": 1.0,
+            "medium": 0.5,
+            "small": 0.25,
+            "x-small": 0.18,
+            "xx-small": 0.05,
+        }
         sd = scale if scale is not None else scale_map.get(style, None)
         if sd is None:
             raise ValueError(f"Unknown style '{style}' for mean.")
@@ -134,6 +146,9 @@ class SyntheticForecasts:
         self.model_mean = model_mean
         self._dataset: xr.Dataset | None = None
 
+        if self.distribution == "skewnormal":
+            self.skew_a = 10
+
     @property
     def dataset(self) -> xr.Dataset:
         if self._dataset is None:
@@ -179,6 +194,10 @@ class SyntheticForecasts:
             half_width = np.sqrt(3 * variance)
             a, b = mean - half_width, mean + half_width
             return rng.uniform(a, b, size=size)
+        if self.distribution == "skewnormal":
+            a = float(self.skew_a)  # store on self
+            loc, scale = skewnorm_loc_scale_from_mean_var(mean, variance, a)
+            return skewnorm.rvs(a, loc=loc, scale=scale, size=size, random_state=rng)
         raise ValueError(f"Unsupported distribution '{self.distribution}'.")
 
     def _interval_bounds(self):
@@ -300,6 +319,20 @@ class SyntheticForecasts:
                     return np.clip((x - a) / (b - a), 0.0, 1.0)
 
                 pop_probs = _uniform_cdf(highs[:, None]) - _uniform_cdf(lows[:, None])
+            elif self.distribution == "skewnormal":
+                loc, scale = skewnorm_loc_scale_from_mean_var(
+                    data["true_mean"], data["true_variance"], a=self.skew_a
+                )
+                cdf_high = skewnorm.cdf(
+                    highs[:, None],
+                    a=self.skew_a,
+                    loc=loc[None, :],
+                    scale=scale[None, :],
+                )
+                cdf_low = skewnorm.cdf(
+                    lows[:, None], a=self.skew_a, loc=loc[None, :], scale=scale[None, :]
+                )
+                pop_probs = cdf_high - cdf_low
             else:
                 raise ValueError(
                     f"Unsupported distribution '{self.distribution}' for interval probabilities."
@@ -714,3 +747,16 @@ def spread_error_stats(
         )
     )
     return ds
+
+
+def skewnorm_loc_scale_from_mean_var(mean, var, a):
+    mean = np.asarray(mean)
+    var = np.asarray(var)
+
+    delta = a / np.sqrt(1.0 + a * a)
+    alpha = delta * np.sqrt(2.0 / np.pi)
+    beta = 1.0 - 2.0 * (delta * delta) / np.pi  # > 0
+
+    scale = np.sqrt(var / beta)
+    loc = mean - scale * alpha
+    return loc, scale

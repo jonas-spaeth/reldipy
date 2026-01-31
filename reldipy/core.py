@@ -6,20 +6,31 @@ from scipy.stats import rankdata, norm, skewnorm
 
 # Default styles for time-varying variance/mean generators
 _DEFAULT_VARIANCE_STYLES = {
-    "large": lambda rng, n: rng.chisquare(df=3, size=n) / 3,
-    "medium": lambda rng, n: rng.chisquare(df=6, size=n) / 6,
-    "small": lambda rng, n: rng.chisquare(df=12, size=n) / 12,
-    "x-small": lambda rng, n: rng.chisquare(df=18, size=n) / 18,
-    "xx-small": lambda rng, n: rng.chisquare(df=35, size=n) / 35,
+    "x-large": lambda rng, n: rng.chisquare(df=3, size=n) / 3,
+    "large": lambda rng, n: rng.chisquare(df=7, size=n) / 7,
+    "medium": lambda rng, n: rng.chisquare(df=30, size=n) / 30,
+    "small": lambda rng, n: rng.chisquare(df=150, size=n) / 150,
 }
+# _DEFAULT_VARIANCE_STYLES = {
+#     "large": lambda rng, n: rng.chisquare(df=3, size=n) / 3,
+#     "medium": lambda rng, n: rng.chisquare(df=6, size=n) / 6,
+#     "small": lambda rng, n: rng.chisquare(df=12, size=n) / 12,
+#     "x-small": lambda rng, n: rng.chisquare(df=18, size=n) / 18,
+#     "xx-small": lambda rng, n: rng.chisquare(df=35, size=n) / 35,
+# }
 
 _DEFAULT_MEAN_STYLES = {
-    "large": lambda rng, n: rng.normal(loc=0.0, scale=1.0, size=n),
-    "medium": lambda rng, n: rng.normal(loc=0.0, scale=0.5, size=n),
-    "small": lambda rng, n: rng.normal(loc=0.0, scale=0.25, size=n),
-    "x-small": lambda rng, n: rng.normal(loc=0.0, scale=0.18, size=n),
-    "xx-small": lambda rng, n: rng.normal(loc=0.0, scale=0.05, size=n),
+    "large": lambda rng, n: rng.normal(loc=0.0, scale=0.5, size=n),
+    "medium": lambda rng, n: rng.normal(loc=0.0, scale=0.15, size=n),
+    "small": lambda rng, n: rng.normal(loc=0.0, scale=0.05, size=n),
 }
+# _DEFAULT_MEAN_STYLES = {
+#     "large": lambda rng, n: rng.normal(loc=0.0, scale=1.0, size=n),
+#     "medium": lambda rng, n: rng.normal(loc=0.0, scale=0.5, size=n),
+#     "small": lambda rng, n: rng.normal(loc=0.0, scale=0.25, size=n),
+#     "x-small": lambda rng, n: rng.normal(loc=0.0, scale=0.18, size=n),
+#     "xx-small": lambda rng, n: rng.normal(loc=0.0, scale=0.05, size=n),
+# }
 
 
 def sample_variance_series(
@@ -40,11 +51,10 @@ def sample_variance_series(
     if distribution == "chisquare":
         if df is None:
             df_map = {
-                "large": 3,
-                "medium": 6,
-                "small": 12,
-                "x-small": 18,
-                "xx-small": 35,
+                "x-large": 3,
+                "large": 7,
+                "medium": 30,
+                "small": 150,
             }
             if style not in df_map:
                 raise ValueError(f"Unknown style '{style}' for variance.")
@@ -52,7 +62,7 @@ def sample_variance_series(
         return rng.chisquare(df=df, size=n_timesteps) / df
     elif distribution == "normal":
         # interpret df as variance if provided; otherwise style sets variance
-        var_map = {"large": 1.0, "medium": 0.5, "small": 0.25, "x-small": 0.125}
+        var_map = {"large": 0.5, "medium": 0.15, "small": 0.05}
         variance = df if df is not None else var_map.get(style, None)
         if variance is None:
             raise ValueError(f"Unknown style '{style}' for variance.")
@@ -79,11 +89,9 @@ def sample_mean_series(
     rng = rng or np.random.default_rng(random_seed)
     if distribution == "normal":
         scale_map = {
-            "large": 1.0,
-            "medium": 0.5,
-            "small": 0.25,
-            "x-small": 0.18,
-            "xx-small": 0.05,
+            "large": 0.5,
+            "medium": 0.15,
+            "small": 0.05,
         }
         sd = scale if scale is not None else scale_map.get(style, None)
         if sd is None:

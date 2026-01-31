@@ -102,19 +102,33 @@ def _attach_population_diagnostics(
     if not isinstance(source, xr.Dataset):
         return target
 
-    true_mean = source.get("true_mean")
-    true_variance = source.get("true_variance")
-    if true_mean is not None:
-        target["true_mean"] = true_mean
+    model_mean = source.get("model_mean")
+    model_variance = source.get("model_variance")
+    if model_mean is not None:
+        target["model_mean"] = model_mean
         if ens_mean is not None:
-            target["eps_mean"] = ens_mean - true_mean
-    if true_variance is not None and ens_variance is not None:
-        target["true_variance"] = true_variance
-        eps = ens_variance - true_variance
+            target["eps_mean"] = ens_mean - model_mean
+    if model_variance is not None and ens_variance is not None:
+        target["model_variance"] = model_variance
+        eps = ens_variance - model_variance
         target["eps_variance"] = eps
-        var_signal = true_variance.var(dim="time", ddof=1)
+        var_signal = model_variance.var(dim="time", ddof=1)
         var_noise = eps.var(dim="time", ddof=1)
         target["reliability_ratio"] = reliability_ratio(var_signal, var_noise)
+
+    # true_mean = source.get("true_mean")
+    # true_variance = source.get("true_variance")
+    # if true_mean is not None:
+    #     target["true_mean"] = true_mean
+    #     if ens_mean is not None:
+    #         target["eps_mean"] = ens_mean - true_mean
+    # if true_variance is not None and ens_variance is not None:
+    #     target["true_variance"] = true_variance
+    #     eps = ens_variance - true_variance
+    #     target["eps_variance"] = eps
+    #     var_signal = true_variance.var(dim="time", ddof=1)
+    #     var_noise = eps.var(dim="time", ddof=1)
+    #     target["reliability_ratio"] = reliability_ratio(var_signal, var_noise)
     return target
 
 
@@ -292,13 +306,13 @@ class SyntheticEvaluation:
 
             if aggregation == "mean":
                 ds_binned_mean = ds_binned.mean(
-                    dim=self.case_dim, **(aggregation_kws or {})
+                    dim=self.case_dim, fill_value=np.nan, **(aggregation_kws or {})
                 )
             else:
                 ds_binned_mean = ds_binned.__getattribute__(aggregation)(
                     dim=self.case_dim, **(aggregation_kws or {})
                 )
-            self.data_binned_count = ds_binned.count(dim=self.case_dim)
+            self.data_binned_count = ds_binned.count(dim=self.case_dim, fill_value=0)
 
             return ds_binned_mean
         else:
@@ -373,9 +387,9 @@ class SyntheticEvaluation:
             )
         else:
             ax.plot(x, y, **self._plot_kwargs(default_kwargs, **kwargs))
+        self._format_axis(ax)
         if draw_1to1_line:
             add_1to1_line(ax)
-        self._format_axis(ax)
 
         if scatter:
             raise NotImplementedError("Scatter plotting not implemented yet.")
@@ -469,8 +483,13 @@ class SyntheticEvaluation:
         if self.data is None:
             raise ValueError("No data available for slope computation.")
         population_variable_for_conditioning = self.variable_for_conditioning.replace(
-            "ens_", "true_"
+            "ens_", "model_"
         )
+        if population_variable_for_conditioning not in self.data.data_vars:
+            population_variable_for_conditioning = (
+                self.variable_for_conditioning.replace("ens_", "true_")
+            )
+
         assert (
             population_variable_for_conditioning in self.data.data_vars
         ), f"Population variable '{population_variable_for_conditioning}' not found in global mean data."
@@ -703,7 +722,7 @@ def sampling_variance_of_variance(
     # Your formula
     var_s2 = (mu4_hat / n) - ((n - 3) / (n * (n - 1))) * (k2**2)
 
-    # scale (DON'T UNDERSTAND WHY)
+    # scale
     var_s2 = ((n - 1) / n) ** 2 * var_s2
     return var_s2
 

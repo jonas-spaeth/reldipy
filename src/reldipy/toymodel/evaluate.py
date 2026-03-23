@@ -1,216 +1,21 @@
-from __future__ import annotations
-
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Iterable, Mapping, Optional, Sequence
 
 import numpy as np
+import ultraplot as uplt
 import xarray as xr
-from matplotlib import pyplot as plt
 
-try:
-    import ultraplot as uplt
-except ImportError:
-    uplt = None
-
-from .core import (
-    SyntheticForecasts,
-    _unwrap_dataset,
-    quantile_transform,
-    spread_error_stats,
+from reldipy.plotting import add_1to1_line
+from reldipy.utils import ci_from_bootstrap, quantile_transform, slope
+from reldipy.verification import (
+    reliability_ratio,
+    sampling_variance_of_mean,
+    sampling_variance_of_probabilities,
+    sampling_variance_of_variance,
+    squared_error,
 )
 
-
-try:
-    from .plotting import add_1to1_line
-except ImportError:
-
-    def add_1to1_line(ax, lims=None, **kwargs):
-        # Minimal fallback: draw y=x in current limits
-        if lims is None:
-            xmin, xmax = ax.get_xlim()
-            ymin, ymax = ax.get_ylim()
-            lims = (min(xmin, ymin), max(xmax, ymax))
-        ax.plot(
-            [lims[0], lims[1]], [lims[0], lims[1]], **({"lw": 0.8, "c": "k"} | kwargs)
-        )
-
-
-def _slope(x: xr.DataArray, y: xr.DataArray, dim: str) -> xr.DataArray:
-    xm, ym = x.mean(dim), y.mean(dim)
-    cov = ((x - xm) * (y - ym)).mean(dim)
-    var = ((x - xm) ** 2).mean(dim)
-    return cov / var
-
-
-def _bin_xy(
-    dataset: xr.Dataset,
-    *,
-    bins: int | Iterable[float],
-    dim: str = "time",
-    bin_source: Optional[xr.DataArray] = None,
-) -> tuple[xr.Dataset, str]:
-    """
-    Bin x/y along ``dim`` either into equally populated bins (int) using quantile ranks
-    or fixed edges (iterable). Returns (dataset_binned, bin_dim_name).
-    """
-    source = bin_source if bin_source is not None else dataset
-    if isinstance(source, xr.Dataset):
-        # choose first variable if dataset provided
-        source_var = next(iter(source.data_vars))
-        source = source[source_var]
-    if isinstance(bins, int):
-        q_vals = quantile_transform(source, dim=dim, method="average").rename("rank")
-        edges = np.linspace(0.0, 1.0, bins + 1)
-        grouped = dataset.groupby_bins(q_vals, bins=edges, include_lowest=True)
-    elif isinstance(bins, str) and bins == "unique":
-        grouped = dataset.groupby(bin_source.rename(bin_source.name + "_bins"))
-    else:
-        edges = np.asarray(list(bins))
-        grouped = dataset.groupby_bins(source, bins=edges, include_lowest=True)
-
-    reduced = grouped.mean(dim=dim)
-    bin_dim = [d for d in reduced.dims if d.endswith("_bins")]
-    if not bin_dim and isinstance(bins, str) and bins == "unique":
-        bin_dim = ["rank_bins"]
-    if not bin_dim:
-        bin_dim = [next(iter(reduced.dims))]
-    bin_dim_name = bin_dim[0]
-    return reduced, bin_dim_name
-
-
-def _one_to_one_from_data(ax, xdata, ydata):
-    xmin, xmax = np.nanmin(xdata), np.nanmax(xdata)
-    ymin, ymax = np.nanmin(ydata), np.nanmax(ydata)
-    lim_min = min(xmin, ymin)
-    lim_max = max(xmax, ymax)
-    add_1to1_line(ax, lims=(lim_min, lim_max))
-
-
-def reliability_ratio(
-    variance_signal: xr.DataArray, variance_noise: xr.DataArray
-) -> xr.DataArray:
-    return variance_signal / (variance_signal + variance_noise)
-
-
-def _attach_population_diagnostics(
-    target: xr.Dataset,
-    source: xr.Dataset | xr.DataArray,
-    *,
-    ens_mean: Optional[xr.DataArray] = None,
-    ens_variance: Optional[xr.DataArray] = None,
-) -> xr.Dataset:
-    if not isinstance(source, xr.Dataset):
-        return target
-
-    model_mean = source.get("model_mean")
-    model_variance = source.get("model_variance")
-    if model_mean is not None:
-        target["model_mean"] = model_mean
-        if ens_mean is not None:
-            target["eps_mean"] = ens_mean - model_mean
-    if model_variance is not None and ens_variance is not None:
-        target["model_variance"] = model_variance
-        eps = ens_variance - model_variance
-        target["eps_variance"] = eps
-        var_signal = model_variance.var(dim="time", ddof=1)
-        var_noise = eps.var(dim="time", ddof=1)
-        target["reliability_ratio"] = reliability_ratio(var_signal, var_noise)
-
-    # true_mean = source.get("true_mean")
-    # true_variance = source.get("true_variance")
-    # if true_mean is not None:
-    #     target["true_mean"] = true_mean
-    #     if ens_mean is not None:
-    #         target["eps_mean"] = ens_mean - true_mean
-    # if true_variance is not None and ens_variance is not None:
-    #     target["true_variance"] = true_variance
-    #     eps = ens_variance - true_variance
-    #     target["eps_variance"] = eps
-    #     var_signal = true_variance.var(dim="time", ddof=1)
-    #     var_noise = eps.var(dim="time", ddof=1)
-    #     target["reliability_ratio"] = reliability_ratio(var_signal, var_noise)
-    return target
-
-
-def _axis_factory(plot_multiple: str, n: int, ax, fig_kws: dict):
-    if plot_multiple == "hue":
-        if ax is not None:
-            return [ax]
-        if uplt is not None:
-            _, axis = uplt.subplots(1, 1, **fig_kws)
-        else:
-            _, axis = plt.subplots(1, 1, **fig_kws)
-        return [axis]
-
-    if ax is not None:
-        axes = ax
-    elif uplt is not None:
-        _, axes = uplt.subplots(1, n, **fig_kws)
-    else:
-        _, axes = plt.subplots(1, n, **fig_kws)
-    axes_list = axes if isinstance(axes, (np.ndarray, list, tuple)) else [axes]
-    if len(axes_list) < n:
-        raise ValueError("Not enough axes provided for column plot.")
-    return axes_list
-
-
-def _binned_keys(
-    ds: xr.Dataset, x_candidates: list[str], y_key: str
-) -> tuple[Optional[str], Optional[str]]:
-    x_key = next(
-        (f"binned_{name}" for name in x_candidates if name and f"binned_{name}" in ds),
-        None,
-    )
-    y_key_binned = f"binned_{y_key}" if f"binned_{y_key}" in ds else None
-    return x_key, y_key_binned
-
-
-def _plot_series(
-    ax,
-    ds: xr.Dataset,
-    *,
-    x_raw: xr.DataArray,
-    y_raw: xr.DataArray,
-    label: str,
-    plot_kws: dict,
-    scatter: bool,
-    scatter_kws: dict,
-    x_binned_key: Optional[str],
-    y_binned_key: Optional[str],
-):
-    if x_binned_key and y_binned_key:
-        ax.plot(ds[x_binned_key], ds[y_binned_key], marker="o", label=label, **plot_kws)
-        _one_to_one_from_data(ax, ds[x_binned_key], ds[y_binned_key])
-    else:
-        ax.scatter(x_raw, y_raw, alpha=0.6, label=label, **plot_kws)
-        _one_to_one_from_data(ax, x_raw, y_raw)
-    if scatter:
-        ax.scatter(x_raw, y_raw, **scatter_kws)
-
-
-def ci_from_bootstrap(data, alpha=0.05, iteration_dim="iteration"):
-    raw = data.isel({iteration_dim: 0})
-    lower = data.quantile(dim=iteration_dim, q=alpha / 2)
-    upper = data.quantile(dim=iteration_dim, q=1 - alpha / 2)
-    errors = np.abs(np.asarray([raw - lower, upper - raw]))
-    return raw, errors
-
-
-def squared_error(
-    ens_mean: xr.DataArray,
-    obs: xr.DataArray,
-    n_member: int,
-    unbiased: bool = True,
-) -> xr.DataArray:
-    """
-    Compute squared-error terms from ensemble mean and observations.
-    """
-    raw_se = (ens_mean - obs) ** 2
-    if unbiased:
-        unbias_se = (n_member / (n_member + 1.0)) * raw_se
-        return unbias_se
-    else:
-        return raw_se
+from .generate import SyntheticForecasts
 
 
 @dataclass
@@ -225,10 +30,10 @@ class SyntheticEvaluation:
     variable_for_conditioning: str
     variable_for_evaluation: str
     ens_dim: str = "member"
-    bins: Optional[int | Iterable[float]] = None
-    data_global_mean: Optional[xr.Dataset] = None
-    data_binned_mean: Optional[xr.Dataset] = None
-    data_binned_count: Optional[xr.Dataset] = None
+    bins: int | Iterable[float] | None = None
+    data_global_mean: xr.Dataset | None = None
+    data_binned_mean: xr.Dataset | None = None
+    data_binned_count: xr.Dataset | None = None
 
     def __init__(
         self,
@@ -238,7 +43,7 @@ class SyntheticEvaluation:
         variable_for_evaluation: str,
         ens_dim: str = "member",
         case_dim: str = "time",
-        bins: Optional[int | Iterable[float]] = None,
+        bins: int | Iterable[float] | None = None,
     ):
         self.data = data
         self.variable_for_conditioning = variable_for_conditioning
@@ -250,17 +55,6 @@ class SyntheticEvaluation:
         self.data_global_mean = self.attach_overall_stats_to_data(self.data)
         if bins is not None:
             self.data_binned_mean = self.attach_binned_stats_to_data(self.data)
-
-    # def __post_init__(self):
-    #     if isinstance(self.data, Mapping) and not isinstance(self.data, xr.Dataset):
-    #         self._labels = [str(k) for k in self.data.keys()]
-    #         self._items = [_unwrap_dataset(v) for v in self.data.values()]
-    #     elif isinstance(self.data, (list, tuple)):
-    #         self._items = [_unwrap_dataset(d) for d in self.data]
-    #         self._labels = [f"dataset {i+1}" for i in range(len(self._items))]
-    #     else:
-    #         self._items = [_unwrap_dataset(self.data)]
-    #         self._labels = ["dataset 1"]
 
     def attach_overall_stats_to_data(self, data):
         if isinstance(data, xr.Dataset):
@@ -310,7 +104,7 @@ class SyntheticEvaluation:
                 )
             else:
                 ds_binned_mean = ds_binned.__getattribute__(aggregation)(
-                    dim=self.case_dim, **(aggregation_kws or {})
+                    dim=self.case_dim, fill_value=np.nan, **(aggregation_kws or {})
                 )
             self.data_binned_count = ds_binned.count(dim=self.case_dim, fill_value=0)
 
@@ -476,10 +270,10 @@ class SyntheticEvaluation:
             raise ValueError("No data available for slope computation.")
         x = self.data[self.variable_for_conditioning].squeeze()
         y = self.data[self.variable_for_evaluation].squeeze()
-        slope = _slope(x, y, dim=self.case_dim)
-        return slope
+        sl = slope(x, y, dim=self.case_dim)
+        return sl
 
-    def get_analytical_slope(self) -> Optional[float]:
+    def get_analytical_slope(self) -> float | None:
         if self.data is None:
             raise ValueError("No data available for slope computation.")
         population_variable_for_conditioning = self.variable_for_conditioning.replace(
@@ -499,8 +293,8 @@ class SyntheticEvaluation:
         eps_data = fc_data - population_data
 
         rel_ratio = reliability_ratio(
-            variance_signal=population_data.var(dim=self.case_dim, ddof=1),
-            variance_noise=eps_data.var(dim=self.case_dim, ddof=1),
+            popvar=population_data.var(dim=self.case_dim, ddof=1),
+            noisevar=eps_data.var(dim=self.case_dim, ddof=1),
         )
         return rel_ratio
 
@@ -513,7 +307,9 @@ class SyntheticEvaluation:
             dim=self.case_dim, ddof=1
         )
         var_signal = var_total - var_eps_mean
-        reliability_ratio_value = reliability_ratio(var_signal, var_eps_mean)
+        reliability_ratio_value = reliability_ratio(
+            popvar=var_signal, noisevar=var_eps_mean
+        )
         return reliability_ratio_value
 
 
@@ -530,9 +326,9 @@ class SpreadErrorEvaluation(SyntheticEvaluation):
     variable_for_conditioning: str
     variable_for_evaluation: str
     ens_dim: str = "member"
-    bins: Optional[int | Iterable[float]] = None
-    data_global_mean: Optional[xr.Dataset] = None
-    data_binned_mean: Optional[xr.Dataset] = None
+    bins: int | Iterable[float] | None = None
+    data_global_mean: xr.Dataset | None = None
+    data_binned_mean: xr.Dataset | None = None
 
     def __init__(
         self,
@@ -542,7 +338,7 @@ class SpreadErrorEvaluation(SyntheticEvaluation):
         variable_for_evaluation: str,
         ens_dim: str = "member",
         case_dim: str = "time",
-        bins: Optional[int | Iterable[float]] = None,
+        bins: int | Iterable[float] | None = None,
     ):
         self.data = self.attach_spread_error_stats_to_data(data)
         super().__init__(
@@ -563,11 +359,12 @@ class SpreadErrorEvaluation(SyntheticEvaluation):
         ens_size = data[self.ens_dim].size
 
         data["raw_squared_error"] = squared_error(
-            ens_mean=ens_mean, obs=obs, n_member=ens_size, unbiased=False
+            ens_mean=ens_mean, obs=obs, ens_size=ens_size, unbiased=False
         )
         data["unbiased_squared_error"] = squared_error(
-            ens_mean=ens_mean, obs=obs, n_member=ens_size, unbiased=True
+            ens_mean=ens_mean, obs=obs, ens_size=ens_size, unbiased=True
         )
+
         return data
 
     def _var_eps(self) -> xr.DataArray:
@@ -672,90 +469,6 @@ class ProbabilityFrequencyEvaluation(SyntheticEvaluation):
         Binomial sampling: Var(p̂ | p) = p(1-p)/M, averaged over cases.
         """
 
-        return sampling_variance_of_probability(
+        return sampling_variance_of_probabilities(
             self.data["ens_p_interval"], ens_size=self.data.sizes[self.ens_dim]
         )
-
-
-def sampling_variance_of_variance(
-    ensemble_data: xr.DataArray, ens_dim: str
-) -> xr.DataArray:
-    """
-    Compute the sampling variance of the ensemble variance S^2 per case.
-
-    Implements:
-        Var(S^2) = mu4/n - sigma^4 * (n-3)/(n*(n-1))
-    where:
-    - n is ensemble size
-    - mu4 is the 4th central moment of the member distribution
-    - sigma^2 is the member variance
-    Requires n >= 4.
-    """
-
-    x: xr.DataArray = ensemble_data
-    md = ens_dim
-
-    n = x.sizes[md]
-    if n < 4:
-        raise ValueError(
-            "Need at least 4 ensemble members for k-statistics (mu4) estimation."
-        )
-
-    # Center members per case
-    mu = x.mean(md)
-    C = x - mu
-
-    # Central moments with denominator n
-    m2 = (C**2).mean(md)
-    m4 = (C**4).mean(md)
-
-    # k2: unbiased variance (equals sample variance with ddof=1)
-    k2 = (n * m2) / (n - 1)
-
-    # k4: unbiased 4th cumulant
-    denom = (n - 1) * (n - 2) * (n - 3)
-    k4 = (n**2 * ((n + 1) * m4 - 3.0 * (n - 1) * (m2**2))) / denom
-
-    # unbiased 4th central moment
-    mu4_hat = k4 + 3.0 * (k2**2)
-
-    # Your formula
-    var_s2 = (mu4_hat / n) - ((n - 3) / (n * (n - 1))) * (k2**2)
-
-    # scale
-    var_s2 = ((n - 1) / n) ** 2 * var_s2
-    return var_s2
-
-
-def sampling_variance_of_mean(
-    ensemble_data: xr.DataArray, ens_dim: str
-) -> xr.DataArray:
-    """
-    Compute the sampling variance of the ensemble mean per case.
-
-    Var(ens_mean) = sigma^2 / n
-    where:
-    - n is ensemble size
-    - sigma^2 is the member variance
-    """
-
-    x: xr.DataArray = ensemble_data
-    ens_size = x.sizes[ens_dim]
-    sigma2 = x.var(ens_dim, ddof=1)
-
-    var_mean = sigma2 / ens_size
-    return var_mean
-
-
-def sampling_variance_of_probability(p: xr.DataArray, ens_size: int) -> xr.DataArray:
-    """
-    Compute the sampling variance of the ensemble probability per case.
-
-    Var(ens_p) = p(1-p) / n
-    where:
-    - n is ensemble size
-    - p is the event probability
-    """
-
-    var_p = p * (1.0 - p) / (ens_size - 1)
-    return var_p

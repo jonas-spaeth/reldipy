@@ -4,18 +4,29 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "reldipy"
-version = "0.1.0"
+version = "0.2.0"
 description = "Relative diagnostics in Python"
 authors = [{ name = "Jonas Spaeth" }]
 readme = "README.md"
-requires-python = ">=3.9"
+requires-python = ">=3.12"
 dependencies = ["numpy", "matplotlib"]
 
+[tool.setuptools]
+package-dir = {"" = "src"}
+
 [tool.setuptools.packages.find]
-where = ["."]
+where = ["src"]
 include = ["reldipy*"]
 
 [tool.ruff]
 line-length = 100
 target-version = "py312"
-# extend-select = ["I", "UP"] # isort, pyupgrade, etc.
+
+[tool.ruff.lint.isort]
+known-first-party = ["reldipy"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP"]
+
+[project.optional-dependencies]
+test = ["pytest>=8"]

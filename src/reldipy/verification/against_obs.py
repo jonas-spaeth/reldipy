@@ -61,3 +61,155 @@ def squared_error(
         return unbias_se
     else:
         return raw_se
+
+
+def brier_score(
+    probabilities: xr.DataArray,
+    observations: xr.DataArray,
+    case_dim: str = "start_date",
+) -> xr.DataArray:
+    """
+    Compute the mean Brier Score (BS) for binary events.
+
+    Parameters
+    ----------
+    probabilities : xr.DataArray
+        Forecast probabilities in [0, 1], with dimension `case_dim`.
+    observations : xr.DataArray
+        Binary observations (0 or 1), with dimension `case_dim`.
+    case_dim : str, optional
+        Name of the case dimension.
+
+    Returns
+    -------
+    xr.DataArray
+        Mean Brier Score over `case_dim`.
+    """
+    return ((probabilities - observations) ** 2).mean(case_dim)
+
+
+def ranked_probability_score(probabilities, observations, category_dim="quantile"):
+    """
+    Compute the ranked probability score for multi-category events.
+
+    Parameters:
+    probabilities: xarray.DataArray
+        The predicted probabilities for each category.
+        Should have dimensions corresponding to case_dim and category_dim.
+    observations: xarray.DataArray
+        The observed category indicators (one-hot encoded).
+        Should have the same dimensions as probabilities.
+
+    Returns:
+    xarray.DataArray
+        The ranked probability score for each case, averaged over the category dimension.
+    """
+    # Compute the cumulative sums over the category dimension
+    cum_prob = probabilities.cumsum(dim=category_dim)
+    cum_obs = observations.cumsum(dim=category_dim)
+
+    # Compute the squared differences between cumulative probabilities and cumulative observations
+    squared_diff = (cum_prob - cum_obs) ** 2
+
+    # Average over the category dimension to get the RPS for each case
+    rps = squared_diff.mean(dim=category_dim)
+
+    return rps
+
+
+def crps(
+    forecast: xr.DataArray,
+    analysis: xr.DataArray,
+    ens_dim: str = "number",
+    case_dim: str | None = "start_date",
+) -> xr.DataArray:
+    """
+    Compute the CRPS for an ensemble forecast.
+
+    Parameters
+    ----------
+    forecast : xr.DataArray
+        Ensemble forecast with ensemble dimension `ens_dim`.
+    analysis : xr.DataArray
+        Verifying observation without ensemble dimension.
+    ens_dim : str, optional
+        Name of the ensemble dimension.
+    case_dim : str | None, optional
+        If provided, average over this dimension and return mean CRPS.
+        If None, return CRPS per case.
+
+    Returns
+    -------
+    xr.DataArray
+        CRPS per case, or mean CRPS if `case_dim` is provided.
+    """
+    if ens_dim in analysis.dims and analysis[ens_dim].size == 1:
+        analysis = analysis.squeeze(dim=ens_dim, drop=True)
+
+    m = forecast.sizes[ens_dim]
+
+    term1 = abs(forecast - analysis).mean(dim=ens_dim)
+
+    x1 = forecast.rename({ens_dim: f"{ens_dim}_1"})
+    x2 = forecast.rename({ens_dim: f"{ens_dim}_2"})
+    term2 = abs(x1 - x2).mean(dim=(f"{ens_dim}_1", f"{ens_dim}_2"))
+
+    crps_casewise = term1 - 0.5 * term2
+
+    if case_dim is not None:
+        return crps_casewise.mean(dim=case_dim)
+    return crps_casewise
+
+
+def acrps(
+    forecast: xr.DataArray,
+    analysis: xr.DataArray,
+    ens_dim: str = "number",
+    case_dim: str | None = "start_date",
+) -> xr.DataArray:
+    """
+    Compute the adjusted / fair CRPS (aCRPS) for an ensemble forecast.
+
+    Parameters
+    ----------
+    forecast : xr.DataArray
+        Ensemble forecast with ensemble dimension `ens_dim`.
+    analysis : xr.DataArray
+        Verifying observation without ensemble dimension.
+    ens_dim : str, optional
+        Name of the ensemble dimension.
+    case_dim : str | None, optional
+        If provided, average over this dimension and return mean aCRPS.
+        If None, return aCRPS per case.
+
+    Returns
+    -------
+    xr.DataArray
+        aCRPS per case, or mean aCRPS if `case_dim` is provided.
+    """
+    if ens_dim in analysis.dims and analysis[ens_dim].size == 1:
+        analysis = analysis.squeeze(dim=ens_dim, drop=True)
+
+    m = forecast.sizes[ens_dim]
+    if m < 2:
+        raise ValueError("aCRPS requires at least 2 ensemble members.")
+
+    term1 = abs(forecast - analysis).mean(dim=ens_dim)
+
+    x1 = forecast.rename({ens_dim: f"{ens_dim}_1"})
+    x2 = forecast.rename({ens_dim: f"{ens_dim}_2"})
+    pairwise_abs = abs(x1 - x2)
+
+    idx1 = xr.DataArray(range(m), dims=[f"{ens_dim}_1"])
+    idx2 = xr.DataArray(range(m), dims=[f"{ens_dim}_2"])
+    offdiag = idx1 != idx2
+
+    term2 = pairwise_abs.where(offdiag).sum(dim=(f"{ens_dim}_1", f"{ens_dim}_2")) / (
+        m * (m - 1)
+    )
+
+    acrps_casewise = term1 - 0.5 * term2
+
+    if case_dim is not None:
+        return acrps_casewise.mean(dim=case_dim)
+    return acrps_casewise

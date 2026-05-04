@@ -6,6 +6,19 @@ DataArrayOrDataset = xr.DataArray | xr.Dataset
 
 
 def ci_from_bootstrap(data, alpha=0.05, iteration_dim="iteration"):
+    """Calculate confidence intervals from bootstrap iterations.
+    
+    Args:
+        data (DataArrayOrDataset): Input data with an 'iteration' dimension.
+        alpha (float): Significance level for confidence intervals (default: 0.05).
+        iteration_dim (str): Name of the iteration dimension (default: 'iteration').
+
+    Returns:
+        Tuple[DataArrayOrDataset, DataArrayOrDataset, DataArrayOrDataset]:
+            - raw: The original data (first iteration).
+            - lower: The lower bound of the confidence interval.
+            - upper: The upper bound of the confidence interval.
+    """
     raw = data.isel({iteration_dim: 0})
     lower = data.isel({iteration_dim: slice(1, None)}).quantile(dim=iteration_dim, q=alpha / 2)
     upper = data.isel({iteration_dim: slice(1, None)}).quantile(dim=iteration_dim, q=1 - alpha / 2)

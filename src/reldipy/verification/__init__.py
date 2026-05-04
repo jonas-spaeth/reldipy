@@ -1,5 +1,20 @@
-from .against_obs import spread_error_stats, squared_error
+from .against_obs import (
+    brier_score,
+    crps,
+    ranked_probability_score,
+    spread_error_stats,
+    squared_error,
+    acrps,
+)
+from .denoise import EnsembleMeanDenoiser, EnsembleProbabilityDenoiser
 from .slopes import (
+    denoise_ens_distribution,
+    denoise_ensmean,
+    denoise_ensprob,
+    expected_denoise_gain_brier_score,
+    expected_denoise_gain_mse,
+    expected_relative_denoise_gain_mse,
+    expected_relative_denoise_gain_brier_score,
     ideal_slope_ensmean_obsmean,
     ideal_slope_ensprob_obsfreq,
     ideal_slope_ensvar_squerr,
@@ -19,4 +34,17 @@ __all__ = [
     "sampling_variance_of_probabilities",
     "reliability_ratio",
     "squared_error",
+    "brier_score",
+    "ranked_probability_score",
+    "denoise_ensmean",
+    "denoise_ensprob",
+    "expected_denoise_gain_mse",
+    "expected_relative_denoise_gain_mse",
+    "expected_denoise_gain_brier_score",
+    "expected_relative_denoise_gain_brier_score",
+    "EnsembleMeanDenoiser",
+    "EnsembleProbabilityDenoiser",
+    "crps",
+    "acrps",
+    "denoise_ens_distribution",
 ]

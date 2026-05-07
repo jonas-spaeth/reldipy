@@ -162,6 +162,12 @@ class EnsembleMeanDenoiser(BaseDenoiser):
             ens_size_target=ens_size_target,
         )
 
+    def eff_ens_size(self) -> xr.DataArray:
+        self._require_fitted()
+        assert self.ens_size_current is not None
+        assert self.beta is not None
+        return self.ens_size_current / self.beta
+
 
 class EnsembleProbabilityDenoiser(BaseDenoiser):
     """Denoise ensemble probabilities using shrinkage set by finite-ensemble sampling noise."""
@@ -257,3 +263,9 @@ class EnsembleProbabilityDenoiser(BaseDenoiser):
             case_dim=self._case_dim,
             ens_size_target=ens_size_target,
         )
+
+    def eff_ens_size(self) -> xr.DataArray:
+        self._require_fitted()
+        assert self.ens_size is not None
+        assert self.beta is not None
+        return self.ens_size / self.beta

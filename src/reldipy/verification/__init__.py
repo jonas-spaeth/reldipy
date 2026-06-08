@@ -7,6 +7,7 @@ from .against_obs import (
     acrps,
 )
 from .denoise import EnsembleMeanDenoiser, EnsembleProbabilityDenoiser
+from .evaluate import ReliabilityEvaluation
 from .slopes import (
     denoise_ens_distribution,
     denoise_ensmean,
@@ -44,6 +45,7 @@ __all__ = [
     "expected_relative_denoise_gain_brier_score",
     "EnsembleMeanDenoiser",
     "EnsembleProbabilityDenoiser",
+    "ReliabilityEvaluation",
     "crps",
     "acrps",
     "denoise_ens_distribution",

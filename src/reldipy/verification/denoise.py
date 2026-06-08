@@ -168,6 +168,51 @@ class EnsembleMeanDenoiser(BaseDenoiser):
         assert self.beta is not None
         return self.ens_size_current / self.beta
 
+    def transfer(self, ens_size_new: int) -> "EnsembleMeanDenoiser":
+        """Return a new denoiser adapted to a different ensemble size.
+
+        A denoiser fitted on ensemble size ``m_fit`` can be transferred exactly
+        to ensemble size ``m_new`` because the sampling noise of the ensemble mean
+        scales as ``1/m``.  The transferred shrinkage factor is
+
+        .. math::
+
+            \\beta_{\\text{new}} = \\frac{\\beta_{\\text{fit}}}
+                {\\beta_{\\text{fit}} + (1 - \\beta_{\\text{fit}})
+                \\cdot m_{\\text{fit}} / m_{\\text{new}}}
+
+        Parameters
+        ----------
+        ens_size_new : int
+            Target ensemble size for the transferred denoiser.
+
+        Returns
+        -------
+        EnsembleMeanDenoiser
+            A new, already-fitted denoiser whose shrinkage is calibrated for
+            forecasts with ``ens_size_new`` ensemble members.
+        """
+        self._require_fitted()
+        assert self.beta is not None
+        assert self.ens_size_current is not None
+        assert self.clim_mean is not None
+        assert self.noisevar is not None
+        assert self.samplevar is not None
+
+        ratio = self.ens_size_current / ens_size_new
+        beta_new = self.beta / (self.beta + (1.0 - self.beta) * ratio)
+
+        transferred = EnsembleMeanDenoiser(ens_dim=self.ens_dim)
+        transferred._is_fitted = True
+        transferred._case_dim = self._case_dim
+        transferred._fit_data = None
+        transferred.ens_size_current = ens_size_new
+        transferred.clim_mean = self.clim_mean
+        transferred.beta = beta_new
+        transferred.noisevar = self.noisevar * ratio
+        transferred.samplevar = self.samplevar
+        return transferred
+
 
 class EnsembleProbabilityDenoiser(BaseDenoiser):
     """Denoise ensemble probabilities using shrinkage set by finite-ensemble sampling noise."""
@@ -269,3 +314,54 @@ class EnsembleProbabilityDenoiser(BaseDenoiser):
         assert self.ens_size is not None
         assert self.beta is not None
         return self.ens_size / self.beta
+
+    def transfer(self, ens_size_new: int) -> "EnsembleProbabilityDenoiser":
+        """Return a new denoiser adapted to a different ensemble size.
+
+        A denoiser fitted on ensemble size ``m_fit`` can be transferred exactly
+        to ensemble size ``m_new`` because the sampling noise of ensemble
+        probabilities scales as ``1/(m-1)``.  The transferred shrinkage factor is
+
+        .. math::
+
+            \\beta_{\\text{new}} = \\frac{\\beta_{\\text{fit}}}
+                {\\beta_{\\text{fit}} + (1 - \\beta_{\\text{fit}}) \\cdot
+                (m_{\\text{fit}} - 1) / (m_{\\text{new}} - 1)}
+
+        Parameters
+        ----------
+        ens_size_new : int
+            Target ensemble size for the transferred denoiser.
+
+        Returns
+        -------
+        EnsembleProbabilityDenoiser
+            A new, already-fitted denoiser whose shrinkage is calibrated for
+            probabilities derived from ``ens_size_new`` ensemble members.
+        """
+        self._require_fitted()
+        assert self.beta is not None
+        assert self.clim_prob is not None
+        assert self.noisevar is not None
+        assert self.samplevar is not None
+
+        ratio = (self.ens_size - 1) / (ens_size_new - 1)
+        beta_new = self.beta / (self.beta + (1.0 - self.beta) * ratio)
+
+        if self.clip_beta:
+            beta_new = beta_new.clip(min=0.0, max=1.0)
+
+        transferred = EnsembleProbabilityDenoiser(
+            ens_size=ens_size_new,
+            clip_beta=self.clip_beta,
+            clip_probs=self.clip_probs,
+            eps=self.eps,
+        )
+        transferred._is_fitted = True
+        transferred._case_dim = self._case_dim
+        transferred._fit_data = None
+        transferred.clim_prob = self.clim_prob
+        transferred.beta = beta_new
+        transferred.noisevar = self.noisevar * ratio
+        transferred.samplevar = self.samplevar
+        return transferred

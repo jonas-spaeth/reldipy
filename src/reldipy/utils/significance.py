@@ -31,16 +31,23 @@ def resample_iterations(
 ):
     """
     Resample data along 'iteration' dimension using provided indices.
+
     Wraps xskillscore.resample_iterations_idx, but includes the original data as the first iteration.
 
-    Args:
-        data (DataArrayOrDataset): Input data with an 'iteration' dimension.
-        resample_iterations_idx (bool): If True, use xskillscore.resample_iterations_idx.
-                                        If False, use xskillscore.resample_iterations.
-        **kwargs: Additional keyword arguments for xarray's `isel` method.
+    Parameters
+    ----------
+    data : xr.DataArray or xr.Dataset
+        Input data with an 'iteration' dimension.
+    resample_iterations_idx : bool, optional
+        If True, use ``xskillscore.resample_iterations_idx``.
+        If False, use ``xskillscore.resample_iterations``. Default is False.
+    **kwargs
+        Additional keyword arguments passed to the xskillscore resampling function.
 
-    Returns:
-        DataArrayOrDataset: Resampled data.
+    Returns
+    -------
+    xr.DataArray or xr.Dataset
+        Resampled data.
     """
     raw: DataArrayOrDataset = data.assign_coords(iteration=0).expand_dims(
         dim="iteration"

@@ -185,24 +185,24 @@ def sampling_variance_of_variance(
     """
     Estimate the sampling variance of the unbiased sample variance.
 
-    This function computes an unbiased estimator of
+    This function computes an unbiased estimator of ::
 
         Var(s^2 | case),
 
     where s^2 is the unbiased sample variance of the ensemble members
     along `ens_dim` (that is, with `ddof=1`).
 
-    Mathematically, for ensemble size n >= 4, the estimator is
+    Mathematically, for ensemble size n >= 4, the estimator is ::
 
         Var_hat(s^2)
         = n / ((n - 2) * (n - 3)) * m4
           - (n**2 - 3) / (n * (n - 2) * (n - 3)) * (s^2)^2,
 
-    where
+    where ::
 
         s^2 = (1 / (n - 1)) * sum_i (x_i - x̄)^2
 
-    is the unbiased sample variance, and
+    is the unbiased sample variance, and ::
 
         m4 = (1 / n) * sum_i (x_i - x̄)^4
 
@@ -286,6 +286,7 @@ def denoise_ensmean(
         beta = 1 - Var(noise) / Var(xbar).
 
     Here:
+
     - Var(noise) is estimated as the mean sampling variance of the ensemble mean
       across cases: E_j[s_j^2 / m]
     - Var(xbar) is the variance of the ensemble mean across cases

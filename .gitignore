@@ -1,8 +1,11 @@
 *.egg-info/
 *checkpoint.py
-*/__pycache__/
+**/__pycache__/
 .vscode/
 reldipy-old
 design
 tests-old
 *.pyc
+docs/_build/
+docs/generated/
+build/

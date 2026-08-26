@@ -92,16 +92,20 @@ def ranked_probability_score(probabilities, observations, category_dim="quantile
     """
     Compute the ranked probability score for multi-category events.
 
-    Parameters:
-    probabilities: xarray.DataArray
+    Parameters
+    ----------
+    probabilities : xr.DataArray
         The predicted probabilities for each category.
         Should have dimensions corresponding to case_dim and category_dim.
-    observations: xarray.DataArray
+    observations : xr.DataArray
         The observed category indicators (one-hot encoded).
         Should have the same dimensions as probabilities.
+    category_dim : str, optional
+        Name of the category dimension. Default is "quantile".
 
-    Returns:
-    xarray.DataArray
+    Returns
+    -------
+    xr.DataArray
         The ranked probability score for each case, averaged over the category dimension.
     """
     # Compute the cumulative sums over the category dimension

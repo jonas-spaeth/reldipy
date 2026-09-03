@@ -13,6 +13,7 @@ dependencies = [
     "numpy",
     "matplotlib",
     "pandas",
+    "flox",
     "scipy",
     "ultraplot",
     "xarray",
@@ -41,6 +42,7 @@ test = ["pytest>=8"]
 docs = [
     "sphinx>=8",
     "furo",
-    "myst-parser",
+    "myst-nb",
+    "ipykernel",
     "sphinx-copybutton",
 ]

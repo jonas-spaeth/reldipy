@@ -153,7 +153,6 @@ class SyntheticEvaluation:
             fig = ax.figure
 
         if (x is None) and (self.data_binned_mean is not None):
-            print("x was None, using binned data for x")
             x = self.data_binned_mean[self.variable_for_conditioning]
         if (y is None) and (self.data_binned_mean is not None):
             y = self.data_binned_mean[self.variable_for_evaluation]

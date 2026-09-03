@@ -19,13 +19,22 @@ extensions = [
     "sphinx.ext.intersphinx",
     "sphinx.ext.viewcode",
     "sphinx_copybutton",
-    "myst_parser",
+    "myst_nb",
 ]
 
 templates_path = ["_templates"]
 exclude_patterns = ["_build", "Thumbs.db", ".DS_Store"]
 
-source_suffix = {".rst": "restructuredtext", ".md": "markdown"}
+source_suffix = {
+    ".rst": "restructuredtext",
+    ".md": "myst-nb",
+    ".ipynb": "myst-nb",
+}
+
+# Notebooks are stored without outputs and executed at build time, so a demo
+# that no longer runs against the current API fails the build.
+nb_execution_mode = "cache"
+nb_execution_timeout = 300
 
 # -- Autodoc / autosummary ---------------------------------------------------
 

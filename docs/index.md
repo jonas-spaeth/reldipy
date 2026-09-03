@@ -53,5 +53,6 @@ slope = reldipy.verification.ideal_slope_ensmean_obsmean(
 :maxdepth: 2
 :hidden:
 
+demo
 api
 ```

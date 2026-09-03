@@ -67,6 +67,8 @@ intersphinx_mapping = {
 html_theme = "furo"
 html_static_path = ["_static"]
 html_title = f"reldipy {version}"
+html_logo = "_static/logo.svg"
+html_favicon = "_static/favicon.png"
 html_theme_options = {
     "source_repository": "https://github.com/jonas-spaeth/reldipy",
     "source_branch": "main",

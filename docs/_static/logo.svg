@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">
+<svg width="100%" height="100%" viewBox="0 0 128 128" version="1.1" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" xml:space="preserve" xmlns:serif="http://www.serif.com/" style="fill-rule:evenodd;clip-rule:evenodd;stroke-linecap:round;stroke-linejoin:round;">
+    <g transform="matrix(0.599641,0,0,0.599641,-21.298967,-10.655335)">
+        <path d="M42,39L42,210L213,210" style="fill:none;fill-rule:nonzero;stroke:url(#_Linear1);stroke-width:10px;"/>
+    </g>
+    <g transform="matrix(0.76318,0,0,0.76318,-56.623288,-17.687492)">
+        <path d="M95,164L216,43" style="fill:none;fill-rule:nonzero;stroke:rgb(242,164,0);stroke-width:7px;stroke-linejoin:miter;stroke-dasharray:12,10;"/>
+    </g>
+    <g transform="matrix(0.599641,0,0,0.599641,-15.602376,-35.840268)">
+        <path d="M44,207L215,143" style="fill:none;fill-rule:nonzero;stroke:url(#_Linear2);stroke-width:8px;stroke-linejoin:miter;"/>
+    </g>
+    <g transform="matrix(0.599641,0,0,0.599641,-21.898609,6.734261)">
+        <circle cx="60" cy="145" r="9" style="fill:rgb(245,166,0);"/>
+    </g>
+    <g transform="matrix(0.599641,0,0,0.599641,14.079866,-17.251389)">
+        <circle cx="80" cy="148" r="9" style="fill:rgb(7,155,146);"/>
+    </g>
+    <g transform="matrix(0.599641,0,0,0.599641,-2.110448,-20.249595)">
+        <circle cx="62" cy="165" r="9" style="fill:rgb(18,101,232);"/>
+    </g>
+    <g transform="matrix(0.599641,0,0,0.599641,40.464081,-47.533272)">
+        <circle cx="82" cy="168" r="9" style="fill:rgb(245,166,0);"/>
+    </g>
+    <g transform="matrix(0.599641,0,0,0.599641,76.142735,-64.323227)">
+        <circle cx="71" cy="187" r="9" style="fill:rgb(7,69,134);"/>
+    </g>
+    <defs>
+        <linearGradient id="_Linear1" x1="0" y1="0" x2="1" y2="0" gradientUnits="userSpaceOnUse" gradientTransform="matrix(171,171,-171,171,42,39)"><stop offset="0" style="stop-color:rgb(7,59,120);stop-opacity:1"/><stop offset="1" style="stop-color:rgb(7,84,157);stop-opacity:1"/></linearGradient>
+        <linearGradient id="_Linear2" x1="0" y1="0" x2="1" y2="0" gradientUnits="userSpaceOnUse" gradientTransform="matrix(171,-64,64,171,44,207)"><stop offset="0" style="stop-color:rgb(18,101,232);stop-opacity:1"/><stop offset="1" style="stop-color:rgb(7,93,224);stop-opacity:1"/></linearGradient>
+    </defs>
+</svg>
